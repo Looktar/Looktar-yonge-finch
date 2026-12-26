@@ -5,9 +5,9 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 
-// x, z: eye position in game metres (x east, z south); yaw 0 looks north, positive turns left; pitch up is positive. Extra views: car-<kind>-front|rear[-n]
+// x, z: eye position in game metres (x east, z south); yaw 0 looks north, positive turns left; pitch up is positive. Extra views: car-<kind>-front|rear[-n], @x_z_yaw_pitch
 export const VIEWS = {
-  spawn: { x: -6, z: 128, yaw: 0, pitch: 0.08 },
+  spawn: { x: -6, z: 128, yaw: 0.01, pitch: 0.08 },
   xingN: { x: 6, z: 118, yaw: 0.35, pitch: 0.22 },
   xingE: { x: -16, z: 96, yaw: -1.45, pitch: 0.2 },
   southE: { x: -12, z: 110, yaw: -2.5, pitch: 0.2 },
@@ -24,6 +24,8 @@ export const VIEWS = {
   shopsSEn: { x: 27, z: 86, yaw: 2.9, pitch: 0.12 },
   shopsNE: { x: -9, z: -6, yaw: -1.75, pitch: 0.12 },
   shopsNE2: { x: -1, z: 34, yaw: -1.45, pitch: 0.12 },
+  skyW: { x: -20, z: 60, yaw: 2.0, pitch: 0.35 },
+  skyN: { x: -20, z: 60, yaw: 0.6, pitch: 0.35 },
   shopsN: { x: 2, z: 66, yaw: -1.5, pitch: 0.12 },
 };
 const args = process.argv.slice(2), flag = k => (args.find(a => a.startsWith('--' + k)) || '').split('=')[1];
@@ -55,7 +57,7 @@ if (args.includes('--stats')) { // what the scene costs, without drawing it
     return Object.entries(by).sort((a, b) => b[1][0] - a[1][0]).slice(0, 14).map(([k, v]) => k + ': tris ' + Math.round(v[0]) + ' meshes ' + v[1] + ' instances ' + v[2]).join('\n');
   })); console.log(await p.evaluate(() => { const L = []; window.__yf.scene.traverseVisible(o => { if (o.isInstancedMesh && o.parent.parent?.name !== 'facade') L.push([(o.geometry.index ? o.geometry.index.count : o.geometry.attributes.position.count) / 3, o.count, o.name || o.parent.name, '#' + o.material.color?.getHexString(), o.castShadow ? 'shadow' : '', o.frustumCulled ? 'cull' : 'always']); }); return L.sort((a, b) => b[0] * b[1] - a[0] * a[1]).slice(0, 26).map(l => Math.round(l[0] * l[1]) + ' = ' + l.join(' ')).join('\n'); })); lap('stats'); await browser.close(); server.close(); process.exit(0);
 }
-if (flag('eval')) await p.evaluate(args.find(a => a.startsWith('--eval=')).slice(7)); // try a change without rebuilding, e.g. --eval="__yf.scene.environmentIntensity=.8"
+if (flag('eval')) { const r = await p.evaluate(args.find(a => a.startsWith('--eval=')).slice(7)); if (typeof r === 'string') console.log(r); } // try a change without rebuilding, e.g. --eval="__yf.scene.environmentIntensity=.8"; a string result is printed
 for (const n of names) {
   const res = await p.evaluate(v => {
     window.__hold = true; const Y = window.__yf;
@@ -66,7 +68,7 @@ for (const n of names) {
     Y.finalPass.snap = true; Y.composer.render(); Y.finalPass.snap = true;
     Y.renderer.info.autoReset = false; Y.renderer.info.reset(); Y.composer.render(); const i = Y.renderer.info.render; const o = { exp: Y.finalPass.uniforms.toneMappingExposure.value, avg: Y.finalPass.avg, calls: i.calls, tris: i.triangles }; Y.renderer.info.autoReset = true;
     return { ...o, url: Y.renderer.domElement.toDataURL('image/jpeg', 0.9) };
-  }, n.startsWith('car-') ? { car: n.slice(4).split('-'), n: +(n.split('-')[3] || 0) } : VIEWS[n]);
+  }, n.startsWith('car-') ? { car: n.slice(4).split('-'), n: +(n.split('-')[3] || 0) } : n[0] === '@' ? (([x, z, yaw, pitch]) => ({ x, z, yaw, pitch }))(n.slice(1).split('_').map(Number)) : VIEWS[n]);
   fs.writeFileSync(path.join(out, n + '.jpg'), Buffer.from(res.url.split(',')[1], 'base64')); lap(`${n} calls ${res.calls} tris ${res.tris} exposure ${res.exp.toFixed(2)} avg ${res.avg.toFixed(3)}`);
 }
 await browser.close(); server.close();

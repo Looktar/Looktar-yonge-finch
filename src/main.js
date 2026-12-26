@@ -11,7 +11,7 @@ import { WET } from './pbr.js';
 import { makeFinalPass, LOOK } from './post.js';
 import { Feel, TUNE as FEEL } from './feel.js';
 import { buildWorld, makeTextures, EXT, CELL, GN, PLAY_C, PLAY_R, START, rng } from './world.js';
-import { Particles, makeSky, Sfx, SUN } from './fx.js';
+import { Particles, makeSky, photoSky, loadSky, Sfx, SUN } from './fx.js';
 import { carU } from './cars.js';
 import { TREE_T } from './trees.js';
 import { loadZombieAssets, ZombieActor, zombiePose } from './zombie.js';
@@ -95,7 +95,8 @@ THREE.ShaderChunk.fog_fragment = `#ifdef USE_FOG
     lit /= float(${VOL});
     float g = 0.55, ph = (1.0 - g * g) / pow(1.0 + g * g - 2.0 * g * dot(fogWD, vec3(${SUN.x.toFixed(4)}, ${SUN.y.toFixed(4)}, ${SUN.z.toFixed(4)})), 1.5) * 0.08;
     float amt = (1.0 - exp(-fogDensity * vd * 1.6)) * ph;
-    gl_FragColor.rgb = max(gl_FragColor.rgb + vec3(1.25, 0.78, 0.42) * amt * (lit - 0.5) * 5.0, 0.0); /* shadowed air darker than the average fog, lit air brighter */
+    float va = amt * (lit - 0.5) * 5.0, vl = dot(gl_FragColor.rgb, vec3(0.3, 0.59, 0.11)); /* taking the warm light away from a shaded wall left pure blue: shade it evenly instead */
+    gl_FragColor.rgb = va > 0.0 ? gl_FragColor.rgb + vec3(1.25, 0.78, 0.42) * va : gl_FragColor.rgb * (vl + 0.02) / (vl + 0.02 - va * 0.87); /* shadowed air darker than the average fog, lit air brighter */
   }
   #endif
 #endif`;
@@ -103,7 +104,7 @@ THREE.ShaderChunk.fog_fragment = `#ifdef USE_FOG
 // glass, droplets) can exceed that on real GPUs, and bloom then smears Inf/NaN over the whole frame
 THREE.ShaderChunk.opaque_fragment = 'outgoingLight = clamp(outgoingLight, vec3(0.0), vec3(3e4));\n' + THREE.ShaderChunk.opaque_fragment;
 const scene = new THREE.Scene();
-scene.fog = new THREE.FogExp2(0x7f8386, 0.0009);
+scene.fog = new THREE.FogExp2(0x756f7c, 0.0009);
 const camera = new THREE.PerspectiveCamera(72, innerWidth / innerHeight, 0.05, 700);
 camera.rotation.order = 'YXZ'; scene.add(camera);
 const sky = makeSky(0.72); scene.add(sky);
@@ -128,13 +129,14 @@ mirror.rotateX(-Math.PI / 2); mirror.position.y = 0.035; mirror.material.colorWr
 }
 scene.add(mirror);
 
+let envRT = null;
 // environment = the dusk sky itself (glass towers mirror the sunset), dark ground below the horizon
-{
-  const es = new THREE.Scene(); const s2 = makeSky(); s2.scale.setScalar(0.2); es.add(s2);
+function buildEnv(s2) {
+  const es = new THREE.Scene(); s2.scale.setScalar(0.2); es.add(s2);
   const gnd = new THREE.Mesh(new THREE.CircleGeometry(80, 24).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0x4a4542 })); gnd.position.y = -3; es.add(gnd);
   const r = rng(5); const bg = new THREE.BoxGeometry(1, 1, 1);
   for (let i = 0; i < 26; i++) { const a = r() * Math.PI * 2, d = 45 + r() * 25, h = 4 + r() * 10; const m = new THREE.Mesh(bg, new THREE.MeshBasicMaterial({ color: new THREE.Color(0.16 + r() * 0.12, 0.15 + r() * 0.1, 0.15 + r() * 0.1) })); m.position.set(Math.cos(a) * d, h / 2 - 3, Math.sin(a) * d); m.scale.set(8 + r() * 10, h, 8 + r() * 10); m.lookAt(0, m.position.y, 0); es.add(m); }
-  const pm = new THREE.PMREMGenerator(renderer); scene.environment = pm.fromScene(es, 0.015, 0.1, 400).texture; scene.environmentIntensity = 0.8;
+  const pm = new THREE.PMREMGenerator(renderer), old = envRT; envRT = pm.fromScene(es, 0.015, 0.1, 400); pm.dispose(); if (old) old.dispose(); scene.environment = envRT.texture; scene.environmentIntensity = 0.8;
   // self-test: a chrome ball lit only by the environment must not come out black. Some GPUs (Apple) have produced
   // NaN texels in the map, which turns every PBR surface black; drop the map rather than ship a black city
   const ts = new THREE.Scene(); ts.environment = scene.environment;
@@ -146,6 +148,9 @@ scene.add(mirror);
   trt.dispose(); envOk = black / n < 0.1;
   if (!envOk) { console.warn('environment map self-test failed (' + black + '/' + n + ' black), environment lighting off'); scene.environment = null; }
 }
+buildEnv(makeSky());
+// the photographed sky replaces the drawn one, on the dome and in every reflection, as soon as it has loaded
+const skyReady = loadSky().then(t => { if (!t) return; sky.material.dispose(); sky.material = photoSky(t, 0.62, 1.5); buildEnv(new THREE.Mesh(new THREE.SphereGeometry(450, 48, 24), photoSky(t, 1.25, 1.15))); vmScene.environment = scene.environment; });
 
 const hemi = new THREE.HemisphereLight(0x93a3bc, 0x3d3833, 2.2); /* with the sky map this is about what an open dusk sky really gives a shaded wall: a quarter of the sky's own brightness */ scene.add(hemi);
 // low sun in the WSW, as on an early-autumn evening over Yonge & Finch
@@ -218,7 +223,7 @@ function applyQuality() {
   bloom.enabled = Q.bloom; if (typeof finalPass !== 'undefined') finalPass.enabled = !OFF('post'); if (typeof outPass !== 'undefined') outPass.enabled = OFF('post'); lampLights.forEach((l, i) => l.visible = i < Q.lights);
   if (OFF('ao') || (TOUCH && !window.__aoForce)) Q.ao = false; if (OFF('wet')) Q.refl = 0; if (OFF('bloom')) Q.bloom = false;
   aoPass.enabled = !!Q.ao; basePass.enabled = !Q.ao; aoPass.configuration.halfRes = Q.ao !== 'full'; smaa.enabled = Q.aa;
-  if (typeof mirror !== 'undefined') { mirror.visible = Q.refl > 0; WET.uReflOn.value = Q.refl > 0 ? 1 : 0; if (!(Q.refl > 0)) WET.tRefl.value = WET.BLACK; const pr = Math.min(devicePixelRatio, Q.pr); mirror.getRenderTarget().setSize(Math.max(64, Math.round(innerWidth * pr * Q.refl)), Math.max(64, Math.round(innerHeight * pr * Q.refl))); }
+  if (typeof mirror !== 'undefined') { mirror.visible = Q.refl > 0; WET.uReflOn.value = Q.refl > 0 ? 1 : 0; WET.uCityOn.value = Q.refl > 0 || !(Q.shadow > 0) ? 0 : 1; if (!(Q.refl > 0)) WET.tRefl.value = WET.BLACK; const pr = Math.min(devicePixelRatio, Q.pr); mirror.getRenderTarget().setSize(Math.max(64, Math.round(innerWidth * pr * Q.refl)), Math.max(64, Math.round(innerHeight * pr * Q.refl))); }
   if (typeof sun !== 'undefined') { const on = Q.shadow > 0; if (sun.castShadow !== on || (on && sun.shadow.mapSize.x !== Q.shadow)) { sun.castShadow = on; if (on) { sun.shadow.mapSize.set(Q.shadow, Q.shadow); if (sun.shadow.map) { sun.shadow.map.dispose(); sun.shadow.map = null; } } scene.traverse(o => { if (o.material) o.material.needsUpdate = true; }); } }
 }
 applyQuality();
@@ -257,7 +262,7 @@ let ZA = null; const actors = [];
 const zombies = [];
 const TYPES = { walk: { hp: 100, sp: [1.0, 1.6], dmg: 12, sc: 1 }, run: { hp: 70, sp: [3.6, 4.4], dmg: 9, sc: 0.97 }, brute: { hp: 480, sp: [1.4, 1.7], dmg: 28, sc: 1.4 } };
 const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _e = new THREE.Euler(), _v = new THREE.Vector3(), _c = new THREE.Color();
-const assetsReady = Promise.all([loadZombieAssets(ev => { if (ev && ev.total) $('start').textContent = '加载角色 ' + Math.round(ev.loaded / ev.total * 100) + '%'; }), loadWeapons(WEAP, '', TOUCH), W.carsReady]).then(([a]) => {
+const assetsReady = Promise.all([loadZombieAssets(ev => { if (ev && ev.total) $('start').textContent = '加载角色 ' + Math.round(ev.loaded / ev.total * 100) + '%'; }), loadWeapons(WEAP, '', TOUCH), W.carsReady, skyReady]).then(([a]) => {
   ZA = a; for (let i = 0; i < ZMAX; i++) { const ac = new ZombieActor(a, 'soldier'); ac.root.traverse(o => { if (o.isMesh) o.castShadow = true; }); ac.root.visible = false; ac.free = true; scene.add(ac.root); actors.push(ac); }
   $('start').disabled = false; $('start').textContent = '进入路口';
   if (S.state === 'menu') { for (let i = 0; i < 10; i++) { const px = player.x, pz = player.z; player.x = -3; player.z = 92; spawnZombie('walk'); player.x = px; player.z = pz; } }
