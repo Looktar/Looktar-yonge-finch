@@ -5,7 +5,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 
-// x, z: eye position in game metres (x east, z south); yaw 0 looks north, positive turns left; pitch up is positive
+// x, z: eye position in game metres (x east, z south); yaw 0 looks north, positive turns left; pitch up is positive. Extra views: car-<kind>-front|rear[-n]
 export const VIEWS = {
   spawn: { x: -6, z: 128, yaw: 0, pitch: 0.08 },
   xingN: { x: 6, z: 118, yaw: 0.35, pitch: 0.22 },
@@ -16,13 +16,21 @@ export const VIEWS = {
   close: { x: 52, z: 84, yaw: -2.2, pitch: 0.35 },
   nac: { x: -14, z: 60, yaw: 1.5, pitch: 0.3 },
   finchE: { x: 60, z: 75, yaw: -1.35, pitch: 0.18 },
-  street: { x: -22, z: 170, yaw: 0.05, pitch: 0.06 },
+  street: { x: -11, z: 172, yaw: 0.05, pitch: 0.06 },
+  shopsSW: { x: -4, z: 138, yaw: 1.45, pitch: 0.12 },
+  shopsSW2: { x: 0, z: 160, yaw: 1.6, pitch: 0.12 },
+  shopsSWn: { x: -7, z: 119, yaw: 1.5, pitch: 0.12 },
+  shopsSE: { x: 10, z: 108, yaw: -1.4, pitch: 0.12 },
+  shopsSEn: { x: 27, z: 86, yaw: 2.9, pitch: 0.12 },
+  shopsNE: { x: -9, z: -6, yaw: -1.75, pitch: 0.12 },
+  shopsNE2: { x: -1, z: 34, yaw: -1.45, pitch: 0.12 },
+  shopsN: { x: 2, z: 66, yaw: -1.5, pitch: 0.12 },
 };
 const args = process.argv.slice(2), flag = k => (args.find(a => a.startsWith('--' + k)) || '').split('=')[1];
 const out = path.resolve(args[0] || 'test-results/shots'), names = args[1] && !args[1].startsWith('--') ? args[1].split(',') : Object.keys(VIEWS);
 const q = flag('q') || 'high', phone = args.includes('--phone');
 fs.mkdirSync(out, { recursive: true });
-const ROOT = path.resolve('dist'), TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.json': 'application/json', '.jpg': 'image/jpeg', '.png': 'image/png' };
+const ROOT = path.resolve('dist'), TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.json': 'application/json', '.jpg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp' };
 const server = http.createServer((rq, r) => {
   const f = path.join(ROOT, decodeURIComponent(new URL(rq.url, 'http://x').pathname.replace(/\/$/, '/index.html')));
   if (!f.startsWith(ROOT) || !fs.existsSync(f)) { r.writeHead(404); r.end(); return; }
@@ -50,14 +58,15 @@ if (args.includes('--stats')) { // what the scene costs, without drawing it
 if (flag('eval')) await p.evaluate(args.find(a => a.startsWith('--eval=')).slice(7)); // try a change without rebuilding, e.g. --eval="__yf.scene.environmentIntensity=.8"
 for (const n of names) {
   const res = await p.evaluate(v => {
-    window.__hold = true; const Y = window.__yf; Y.S.swap = 0;
+    window.__hold = true; const Y = window.__yf;
+    if (v.car) { /* front (or -rear) three-quarter view of the nearest car of a kind */ const [kind, end] = v.car, c = Y.W.cars.filter(q => q.kind === kind && !q.burn).sort((a, b) => Math.hypot(a.x + 3, a.z - 92) - Math.hypot(b.x + 3, b.z - 92))[v.n || 0]; const s = end === 'rear' ? -1 : 1, dx = 2.9, dz = s * 4.3; v.x = c.x + dx * Math.cos(c.a) + dz * Math.sin(c.a); v.z = c.z - dx * Math.sin(c.a) + dz * Math.cos(c.a); v.yaw = Math.atan2(v.x - c.x, v.z - c.z); v.pitch = -0.17; }
     Object.assign(Y.player, { x: v.x, z: v.z, yaw: v.yaw, pitch: v.pitch });
     for (let k = 0; k < 40; k++) Y.update(0.03); Object.assign(Y.player, { x: v.x, z: v.z, yaw: v.yaw, pitch: v.pitch }); Y.update(0.001);
     if (Y.placeSun) Y.placeSun(v.x, v.z); Y.vmRoot.visible = true; for (const q of Y.composer.passes) if (q.scene === Y.vmScene) q.enabled = true; /* normally done by the loop */
     Y.finalPass.snap = true; Y.composer.render(); Y.finalPass.snap = true;
     Y.renderer.info.autoReset = false; Y.renderer.info.reset(); Y.composer.render(); const i = Y.renderer.info.render; const o = { exp: Y.finalPass.uniforms.toneMappingExposure.value, avg: Y.finalPass.avg, calls: i.calls, tris: i.triangles }; Y.renderer.info.autoReset = true;
     return { ...o, url: Y.renderer.domElement.toDataURL('image/jpeg', 0.9) };
-  }, VIEWS[n]);
+  }, n.startsWith('car-') ? { car: n.slice(4).split('-'), n: +(n.split('-')[3] || 0) } : VIEWS[n]);
   fs.writeFileSync(path.join(out, n + '.jpg'), Buffer.from(res.url.split(',')[1], 'base64')); lap(`${n} calls ${res.calls} tris ${res.tris} exposure ${res.exp.toFixed(2)} avg ${res.avg.toFixed(3)}`);
 }
 await browser.close(); server.close();

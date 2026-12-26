@@ -7,11 +7,11 @@ import { X } from './data_x.js';
 import { buildCity } from './buildings.js';
 import { buildTrees, mergeTrees, lidarTrees } from './trees.js';
 import { SUN } from './fx.js';
-import { groundMaterial, ribbonMaterial, tex as tex2 } from './pbr.js';
-import { carGeoms, carPaint, clusterLOD } from './cars.js';
+import { groundMaterial, ribbonMaterial, wornMaterial, WEAR } from './pbr.js';
+import { CARS, pickKind, buildCars } from './cars.js';
 import { buildGasStation } from './gas.js';
 import { placeClutter } from './clutter.js';
-import { wheelKit, wheelKitLow, lampKit, LAMP_LENS, signalKit, SIGNAL_LENSES } from './props.js';
+import { lampKit, LAMP_LENS, signalKit, SIGNAL_LENSES } from './props.js';
 import { addStreetscape, cityTrees, parseX, nearestRoad } from './street.js';
 
 // ---------- helpers ----------
@@ -262,16 +262,16 @@ function buildRoads(roads, tex) {
   const grp = new THREE.Group();
   if (curb.pos.length) {
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(curb.pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(curb.uv, 2)); g.setAttribute('normal', new THREE.Float32BufferAttribute(curb.nrm, 3)); g.computeBoundingSphere();
-    const cm = new THREE.MeshStandardMaterial({ color: 0x86837e, roughness: 0.92, side: THREE.DoubleSide });
+    const cm = wornMaterial({ color: 0x86837e, roughness: 0.92, side: THREE.DoubleSide });
     const me = new THREE.Mesh(g, cm); me.matrixAutoUpdate = false; me.receiveShadow = true; grp.add(me);
-    const gm = new THREE.MeshStandardMaterial({ color: 0x8e8c88, roughness: 0.95, polygonOffset: true, polygonOffsetFactor: -5 });
+    const gm = wornMaterial({ color: 0x7c7973, roughness: 0.95, polygonOffset: true, polygonOffsetFactor: -5 });
     const gg = geomFrom(gutter); const gme = new THREE.Mesh(gg, gm); gme.matrixAutoUpdate = false; gme.receiveShadow = true; grp.add(gme);
   }
   const roadMat = ribbonMaterial('road', { color: 0x9a9a9a });
   const walkMat = ribbonMaterial('walk', { color: 0xfffcf6 });
-  const lineMat = new THREE.MeshStandardMaterial({ color: 0xa8a8a0, roughness: 0.6, envMapIntensity: 0.6 });
-  const yelMat = new THREE.MeshStandardMaterial({ color: 0xb08a22, roughness: 0.6, envMapIntensity: 0.6 });
-  const dashMat = new THREE.MeshStandardMaterial({ color: 0xa8a8a0, roughness: 0.6, alphaMap: tex.dash, alphaTest: 0.5, envMapIntensity: 0.6 });
+  const lineMat = wornMaterial({ color: 0xa8a8a0, roughness: 0.6, envMapIntensity: 0.6 }, true);
+  const yelMat = wornMaterial({ color: 0xb08a22, roughness: 0.6, envMapIntensity: 0.6 }, true);
+  const dashMat = wornMaterial({ color: 0xa8a8a0, roughness: 0.6, alphaMap: tex.dash, alphaTest: 0.5, envMapIntensity: 0.6 }, true);
   const mk = (o, m, ro) => { if (!o.pos.length) return; const me = new THREE.Mesh(geomFrom(o), m); me.renderOrder = ro; me.matrixAutoUpdate = false; grp.add(me); };
   for (const m of [roadMat, walkMat, lineMat, yelMat, dashMat]) { m.polygonOffset = true; }
   walkMat.polygonOffsetFactor = -1; roadMat.polygonOffsetFactor = -2; lineMat.polygonOffsetFactor = yelMat.polygonOffsetFactor = dashMat.polygonOffsetFactor = -4;
@@ -283,7 +283,7 @@ function buildRoads(roads, tex) {
     g.fillRect(89, 250, 14, 262); g.beginPath(); g.moveTo(103, 264); g.quadraticCurveTo(103, 170, 86, 150); g.lineTo(96, 140); g.quadraticCurveTo(117, 170, 117, 264); g.fill();
     g.beginPath(); g.moveTo(72, 108); g.lineTo(104, 120); g.lineTo(84, 160); g.closePath(); g.fill();
     const t = new THREE.CanvasTexture(c); t.anisotropy = 8;
-    const am = new THREE.MeshStandardMaterial({ color: 0xa8a8a0, roughness: 0.6, alphaMap: t, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4 });
+    const am = wornMaterial({ color: 0xa8a8a0, roughness: 0.6, alphaMap: t, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4 }, true);
     mk(arrows, am, 3);
   }
   return { grp, roadMat, walkMat };
@@ -305,6 +305,23 @@ function pavedMask(roads, bl) {
   const c2 = document.createElement('canvas'); c2.width = c2.height = S; const g2 = c2.getContext('2d'); g2.filter = 'blur(1.5px)'; g2.drawImage(c, 0, 0);
   const t = new THREE.CanvasTexture(c2); t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping; t.colorSpace = THREE.NoColorSpace; t.flipY = false;
   return { tex: t, x0: -EXT, z0: -EXT, size: EXT * 2 };
+}
+
+// where wheels, water and drips have marked the ground (see WEAR in pbr.js): R wheel paths, G silt along kerbs, walls
+// and parked cars, B oil dripped down the middle of each lane; about 0.4 m per pixel, softened
+function wearMap(roads, bl, small) {
+  const S = small ? 1024 : 2048, H = 400, cx = PLAY_C[0], cz = PLAY_C[1], k = S / (2 * H), c = document.createElement('canvas'); c.width = c.height = S; const g = c.getContext('2d');
+  g.fillStyle = '#000'; g.fillRect(0, 0, S, S); g.globalCompositeOperation = 'lighter'; g.lineCap = 'butt'; g.lineJoin = 'round';
+  const line = (p, off, w, col) => { g.strokeStyle = col; g.lineWidth = w * k; g.beginPath(); p.forEach((q, i) => { const a = p[Math.max(0, i - 1)], b = p[Math.min(p.length - 1, i + 1)], l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1; const x = (q[0] - (b[1] - a[1]) / l * off - cx + H) * k, y = (q[1] + (b[0] - a[0]) / l * off - cz + H) * k; i ? g.lineTo(x, y) : g.moveTo(x, y); }); g.stroke(); };
+  for (const r of roads) {
+    if (!r.w || r.t === 'ser') continue; const art = r.t === 'pri' || r.t === 'sec', n = Math.max(1, art || r.t === 'ter' ? (r.lanes || (r.oneway ? 2 : 4)) : 2), lw = r.w / n;
+    for (let i = 0; i < n; i++) { const o = -r.w / 2 + (i + 0.5) * lw; for (const s of [-0.82, 0.82]) line(r.p, o + s, 0.62, art ? 'rgb(150,0,0)' : 'rgb(100,0,0)'); line(r.p, o, 0.6, art ? 'rgb(0,0,130)' : 'rgb(0,0,70)'); }
+    for (const s of [-1, 1]) { line(r.p, s * (r.w / 2 - 0.3), 0.9, 'rgb(0,110,0)'); line(r.p, s * (r.w / 2 + 0.3), 1.6, 'rgb(0,60,0)'); }
+  }
+  g.strokeStyle = 'rgb(0,95,0)'; for (const b of bl) { if (b.mh > 1) continue; for (const w of [1.2, 3]) { g.lineWidth = w * k; g.beginPath(); b.p.forEach((q, i) => { const x = (q[0] - cx + H) * k, y = (q[1] - cz + H) * k; i ? g.lineTo(x, y) : g.moveTo(x, y); }); g.closePath(); g.stroke(); } }
+  const c2 = document.createElement('canvas'); c2.width = c2.height = S; const g2 = c2.getContext('2d'); g2.filter = 'blur(' + (small ? 0.4 : 0.8) + 'px)'; g2.drawImage(c, 0, 0);
+  const t = new THREE.CanvasTexture(c2); t.flipY = false; t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping; t.colorSpace = THREE.NoColorSpace; t.anisotropy = 4;
+  WEAR.uTrk.value = t; WEAR.uTrkO.value.set(cx - H, cz - H, 2 * H);
 }
 
 function buildGround(tex, roadMat, mask) {
@@ -352,8 +369,9 @@ export function buildWorld(scene, tex, quality) {
   const col = new Collision();
   const roads = parseRoads();
   const { grp: rg, roadMat, walkMat } = buildRoads(roads, tex); scene.add(rg);
-  const city = buildCity(roads, col); scene.add(city.grp);
+  const city = buildCity(roads, col, quality.small); scene.add(city.grp);
   const bl = city.list, bmat = city.mat;
+  wearMap(roads, bl, quality.small);
   const ground = buildGround(tex, roadMat, pavedMask(roads, bl)); scene.add(ground);
   const r = rng(2024);
 
@@ -510,71 +528,13 @@ export function buildWorld(scene, tex, quality) {
   for (let i = 0; i < 6; i++) tryCar(XING[0] + (r() - 0.5) * 26, XING[1] + (r() - 0.5) * 26, r() * Math.PI * 2);
   const bysd = cars.slice().sort((a, b) => Math.hypot(a.x - XING[0], a.z - XING[1]) - Math.hypot(b.x - XING[0], b.z - XING[1]));
   for (let i = 0; i < Math.min(4, bysd.length); i += 1) if (i !== 1) bysd[i].burn = true;
-  // lofted procedural cars (src/cars.js): painted shell, glass, black trim + mirrors, lights; alloy wheels
-  const KIND = ['sedan', 'suv', 'hatch'].map(k => ({ k, g: carGeoms(k) }));
-  const glassMat = new THREE.MeshStandardMaterial({ color: 0x141b21, roughness: 0.04, metalness: 0.15, envMapIntensity: 1.6 });
-  const trimMat = new THREE.MeshStandardMaterial({ color: 0x141414, roughness: 0.75 });
-  const headMat = new THREE.MeshStandardMaterial({ color: 0xdfe6ee, emissive: 0xfff2dc, emissiveIntensity: 0.25, roughness: 0.2 });
-  const hazMat = new THREE.MeshStandardMaterial({ color: 0x331a00, emissive: 0xff8a10, emissiveIntensity: 0 });
-  const tailMat = new THREE.MeshStandardMaterial({ color: 0x3a0505, emissive: 0x700000, emissiveIntensity: 1 });
-  cars.forEach(c => { const k = r(); c.kind = k < 0.45 ? 0 : k < 0.8 ? 1 : 2; });
-  const wheelM = []; // wheel instance matrices, built per car below; the wheel itself is a Kit (props.js)
-  const plateMat = new THREE.MeshStandardMaterial({ color: 0xf2f2ee, roughness: 0.4, map: (() => { const c = document.createElement('canvas'); c.width = 128; c.height = 32; const g = c.getContext('2d'); g.fillStyle = '#f4f4f0'; g.fillRect(0, 0, 128, 32); g.fillStyle = '#1d3f8a'; g.font = 'bold 20px Arial'; g.textAlign = 'center'; g.fillText('CDXT 418', 64, 23); g.font = '6px Arial'; g.fillText('ONTARIO', 64, 7); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t; })() });
-  const meshes = [], lodCars = [];
-  const hz = cars.filter(c => c.haz && !c.burn).length;
-  const hazI = []; // collected per kind so main.js can flash them through hazMat
-  const cc = new THREE.Color(), wm = new THREE.Matrix4(), ws = new THREE.Vector3(), wq = new THREE.Quaternion(), wv = new THREE.Vector3();
-  KIND.forEach((K, ki) => {
-    const mine = cars.filter(c => c.kind === ki); if (!mine.length) return;
-    const n = mine.length, nh = mine.filter(c => c.haz && !c.burn).length;
-    const body = new THREE.InstancedMesh(K.g.body, carPaint(K.g.seams), n), glass = new THREE.InstancedMesh(K.g.glass, glassMat, n), trim = new THREE.InstancedMesh(K.g.trim, trimMat, n), head = new THREE.InstancedMesh(K.g.head, headMat, n), plate = new THREE.InstancedMesh(K.g.plate, plateMat, n);
-    const tail = new THREE.InstancedMesh(K.g.tail, tailMat, Math.max(1, n - nh)), haz = new THREE.InstancedMesh(K.g.tail, hazMat, Math.max(1, nh));
-    let it = 0, ih = 0;
-    mine.forEach((c, i) => {
-      e.set(c.burn ? (r() - 0.5) * 0.04 : 0, c.a, c.burn ? (r() - 0.5) * 0.06 : 0); q.setFromEuler(e); m4.compose(v.set(c.x, 0, c.z), q, s1); // wrecks tilt a little; they no longer sink into the road
-      body.setMatrixAt(i, m4); glass.setMatrixAt(i, m4); trim.setMatrixAt(i, m4); head.setMatrixAt(i, m4); plate.setMatrixAt(i, m4);
-      body.setColorAt(i, cc.set(c.burn ? '#0d0b0a' : c.c));
-      if (c.haz && !c.burn) haz.setMatrixAt(ih++, m4); else tail.setMatrixAt(it++, m4);
-      const sc = K.g.tyre / 0.34;
-      for (const [wx, wz] of K.g.wheels) { wm.compose(wv.set(wx, K.g.tyre, wz), wq.identity(), ws.set(1, sc, sc)); wm.premultiply(m4); wheelM.push(wm.clone()); }
-      const ca = Math.cos(c.a), sa = Math.sin(c.a); const hw = K.g.wid / 2 + 0.05, hl = K.g.len / 2;
-      const corner = (dx, dz) => [c.x + dx * ca + dz * sa, c.z - dx * sa + dz * ca];
-      col.addPoly([corner(-hw, -hl), corner(hw, -hl), corner(hw, hl), corner(-hw, hl)]);
-    });
-    tail.count = it; haz.count = ih; hazI.push(haz);
-    meshes.push(head, tail, haz, plate);
-    // body, glass and trim in two LODs: the far one keeps the silhouette with about a fifth of the triangles
-    const far = [[K.g.body, body.material, 0.2], [K.g.glass, glassMat, 0.26], [K.g.trim, trimMat, 0.2]].map(([g, mat, cell]) => new THREE.InstancedMesh(clusterLOD(g, cell), mat, n)), nearM = [body, glass, trim];
-    const M = mine.map((c, i) => { const m = new THREE.Matrix4(); body.getMatrixAt(i, m); return m; }), Cc = mine.map((c, i) => { const k = new THREE.Color(); body.getColorAt(i, k); return k; });
-    far[0].setColorAt(0, cc); meshes.push(...nearM, ...far); lodCars.push({ mine, M, Cc, nearM, far });
-  });
-  for (const m of meshes) { m.instanceMatrix.needsUpdate = true; if (m.instanceColor) m.instanceColor.needsUpdate = true; m.frustumCulled = false; m.castShadow = true; m.receiveShadow = true; scene.add(m); }
-  // wheels in two LODs; updateCarLOD() moves each car's wheels between them as the player walks (every ~0.5 s)
-  const wheelsNear = wheelKit(0.34).instancedMatrices(wheelM, 'wheels'), wheelsFar = wheelKitLow(0.34).instancedMatrices(wheelM, 'wheelsLow');
-  // beyond 85 m a wheel is a dark disc with a grey hub face
-  const dotG = mergeGeometries([[0.34, 0.2, 0x0c0c0d], [0.21, 0.212, 0x8d9296]].map(([R, w, c]) => { const g = new THREE.CylinderGeometry(R, R, w, 10); g.rotateZ(Math.PI / 2); const k = new THREE.Color(c), n = g.attributes.position.count, a = new Float32Array(n * 3); for (let i = 0; i < n; i++) k.toArray(a, i * 3); g.setAttribute('color', new THREE.BufferAttribute(a, 3)); return g; }));
-  const wheelsDot = new THREE.InstancedMesh(dotG, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.7 }), wheelM.length); wheelsDot.name = 'wheelsDot'; wheelsDot.frustumCulled = false;
-  scene.add(wheelsNear, wheelsFar, wheelsDot);
-  const wheelPos = wheelM.map(m => [m.elements[12], m.elements[14]]);
-  const updateCarLOD = (px, pz, near = 40) => {
-    let a = 0, b = 0, d = 0; const n2 = near * near, f2 = 85 * 85;
-    for (let i = 0; i < wheelM.length; i++) {
-      const d2 = (wheelPos[i][0] - px) ** 2 + (wheelPos[i][1] - pz) ** 2; if (d2 > f2) { wheelsDot.setMatrixAt(d++, wheelM[i]); continue; }
-      const grp = d2 < n2 ? wheelsNear : wheelsFar, k = d2 < n2 ? a++ : b++;
-      for (const im of grp.children) im.setMatrixAt(k, wheelM[i]);
-    }
-    for (const im of wheelsNear.children) { im.count = a; im.instanceMatrix.needsUpdate = true; }
-    for (const im of wheelsFar.children) { im.count = b; im.instanceMatrix.needsUpdate = true; }
-    wheelsDot.count = d; wheelsDot.instanceMatrix.needsUpdate = true;
-    for (const L of lodCars) {
-      let p = 0, q = 0; const c2 = (near + 8) ** 2;
-      L.mine.forEach((c, i) => { const isN = (c.x - px) ** 2 + (c.z - pz) ** 2 < c2, set = isN ? L.nearM : L.far, k = isN ? p++ : q++; for (const im of set) im.setMatrixAt(k, L.M[i]); set[0].setColorAt(k, L.Cc[i]); });
-      for (const [set, n] of [[L.nearM, p], [L.far, q]]) { for (const im of set) { im.count = n; im.instanceMatrix.needsUpdate = true; } set[0].instanceColor.needsUpdate = true; }
-    }
-  };
-  updateCarLOD(START[0], START[1]);
-  const updateLOD = (px, pz, near) => { updateCarLOD(px, pz); city.facade.update(px, pz, near); wood.update(px, pz); };
-  void hz;
+  for (const c of cars) {
+    c.kind = pickKind(r()); c.dirt = r(); if (c.burn) c.tilt = [(r() - 0.5) * 0.04, (r() - 0.5) * 0.06]; // wrecks sit a little crooked
+    const K = CARS[c.kind], ca = Math.cos(c.a), sa = Math.sin(c.a), hw = K.wid / 2 + 0.05, hl = K.len / 2, corner = (dx, dz) => [c.x + dx * ca + dz * sa, c.z - dx * sa + dz * ca];
+    col.addPoly([corner(-hw, -hl), corner(hw, -hl), corner(hw, hl), corner(-hw, hl)]);
+  }
+  const fleet = buildCars(scene, cars, '', quality.small); fleet.update(START[0], START[1]);
+  const updateLOD = (px, pz, near) => { fleet.update(px, pz); city.facade.update(px, pz, near); wood.update(px, pz); };
   const fires = cars.filter(c => c.burn).map(c => ({ x: c.x, z: c.z }));
 
   // ---- trees: city inventory + OSM for trunks and species, lidar for the true size and for every private tree ----
@@ -614,6 +574,6 @@ export function buildWorld(scene, tex, quality) {
   const named = []; for (const rd of roads) if (rd.name && rd.name !== 'Finch Bus Terminal') for (let i = 0; i < rd.p.length - 1; i++) named.push([rd.p[i][0], rd.p[i][1], rd.p[i + 1][0], rd.p[i + 1][1], rd.name]);
 
   const stats = { clutter: clutter.count, buildings: bl.length, heights: bl.stats, trees: wood.count, detail: city.detail };
-  return { stats, col, lamps, fires, bmat, signalMat, hazMat, headsFl, poolFlMat, minimap: mm, mmS, named, cars, roads, onRoad, updateLOD };
+  return { stats, col, lamps, fires, bmat, signalMat, carsReady: fleet.ready, headsFl, poolFlMat, minimap: mm, mmS, named, cars, roads, onRoad, updateLOD };
 }
 

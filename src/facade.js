@@ -4,7 +4,7 @@
 // Two levels of detail per building (bevelled `hi` near the player, big planes `lo` further away).
 import * as THREE from 'three';
 import { KIT } from './data_kit.js';
-import { WALL_LAYERS, TILE } from './pbr.js';
+import { WALL_LAYERS, TILE, WALL_OLD, wearTexture } from './pbr.js';
 
 const b64 = s => { const t = atob(s), a = new Uint8Array(t.length); for (let i = 0; i < t.length; i++) a[i] = t.charCodeAt(i); return a.buffer; };
 const cache = {};
@@ -40,7 +40,7 @@ export function kitMaterial(WA) {
   const m = new THREE.MeshStandardMaterial({ roughness: 0.82, metalness: 0 });
   const U = { uKC: { value: WA.col }, uKM: { value: WA.mean } }; WA.ready.then(a => { U.uKC.value = a.col; });
   m.onBeforeCompile = sh => {
-    Object.assign(sh.uniforms, U);
+    Object.assign(sh.uniforms, U, wearTexture());
     sh.vertexShader = sh.vertexShader.replace('#include <common>', `#include <common>
       attribute vec2 aPart; attribute vec3 iFrame; attribute vec3 iAcc; attribute vec3 iSlab; attribute vec2 iTex;
       varying vec3 vKCol; varying vec4 vKP; varying vec3 vKW;`)
@@ -50,7 +50,7 @@ export function kitMaterial(WA) {
         vec3 tx = normalize(vec3(instanceMatrix[0].x, 0.0, instanceMatrix[0].z)); vKP = vec4(p, aPart.y, dot(kw.xyz, tx), iTex.x); }`)
       .replace('#include <color_vertex>', ''); /* the instance colour is applied by part, not to everything */
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
-      varying vec3 vKCol; varying vec4 vKP; varying vec3 vKW; uniform highp sampler2DArray uKC; uniform vec3 uKM[${WALL_LAYERS.length}];
+      varying vec3 vKCol; varying vec4 vKP; varying vec3 vKW; ${WALL_OLD} uniform highp sampler2DArray uKC; uniform vec3 uKM[${WALL_LAYERS.length}];
       float kh(vec2 p){ vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
       float kn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(kh(i), kh(i + vec2(1, 0)), f.x), mix(kh(i + vec2(0, 1)), kh(i + vec2(1, 1)), f.x), f.y); }`)
       .replace('#include <color_fragment>', `
@@ -62,8 +62,7 @@ export function kitMaterial(WA) {
           vec3 tc = pow(texture(uKC, vec3(vKP.z / tl, -vKW.y / tl, float(layer))).rgb, vec3(2.2)) / max(uKM[layer], vec3(0.02));
           c *= mix(vec3(1.0), tc, layer == 0 ? 0.9 : 0.6);
           /* rain streaks below ledges and broad soiling, so no two bays match */
-          float st = kn(vec2(vKP.z * 2.3, vKW.y * 0.09)), br = kn(vec2(vKP.z * 0.11, vKW.y * 0.13) + 4.0);
-          c *= 1.0 - 0.2 * smoothstep(0.52, 0.9, st) - 0.1 * br;
+          c = wallOld(c, vec2(vKP.z, vKW.y), 0.0, 0.0, 0.8) * (1.0 - 0.1 * kn(vec2(vKP.z * 0.11, vKW.y * 0.13) + 4.0));
         }
         c *= mix(0.62, 1.0, vKP.y); /* baked occlusion also darkens direct light in the deepest corners */
         diffuseColor.rgb = c; }`)
