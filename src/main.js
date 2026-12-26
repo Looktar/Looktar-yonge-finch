@@ -687,12 +687,12 @@ if (HS === 'debug' || HS === 'diag' || QS.has('debug')) {
   const info = () => { head.textContent = 'GPU: ' + gpu + ' | 画质 ' + (TOUCH ? '手机 ' : '') + JSON.stringify(Q) + ' | 报错 ' + errs.length + ' 条'; list.textContent = errs.slice(0, 8).join('\n'); };
   const list = document.createElement('pre'); list.style.cssText = 'margin:4px 0;max-height:34vh;overflow:auto;white-space:pre-wrap;font:11px/1.35 monospace;color:#fb8';
   const head = document.createElement('div'); box.appendChild(head); box.appendChild(list); info();
-  const env0 = scene.environment, fog0 = scene.fog;
+  const fog0 = scene.fog;
   const allMats = f => scene.traverse(o => { if (o.material) (Array.isArray(o.material) ? o.material : [o.material]).forEach(f); });
   box.append(
     T('wet', '湿路面', () => { WET.uWet.value = 1; }, () => { WET.uWet.value = 0; WET.uReflOn.value = 0; WET.tRefl.value = WET.BLACK; }),
     T('post', '新后处理', () => { finalPass.enabled = true; outPass.enabled = false; }, () => { finalPass.enabled = false; outPass.enabled = true; }),
-    T('env', '环境光', () => { scene.environment = env0; allMats(m => m.needsUpdate = true); }, () => { scene.environment = null; allMats(m => m.needsUpdate = true); }),
+    T('env', '环境光', () => { scene.environment = envRT.texture; allMats(m => m.needsUpdate = true); }, () => { scene.environment = null; allMats(m => m.needsUpdate = true); }),
     T('fog', '雾', () => { scene.fog = fog0; allMats(m => m.needsUpdate = true); }, () => { scene.fog = null; allMats(m => m.needsUpdate = true); }),
     T('lights', '点光源', () => { lampLights.forEach(l => l.visible = true); muzzleLight.visible = true; }, () => { lampLights.forEach(l => l.visible = false); muzzleLight.visible = false; fireLights.forEach(l => l.visible = false); }),
     T('clean', '清理通道', () => { sanitize.enabled = true; }, () => { sanitize.enabled = false; }),
@@ -721,16 +721,16 @@ if (HS === 'debug' || HS === 'diag' || QS.has('debug')) {
     shot('2 无光照灰', () => { scene.overrideMaterial = grey(THREE.MeshBasicMaterial); });
     shot('3 Lambert灰', () => { scene.overrideMaterial = grey(THREE.MeshLambertMaterial); });
     shot('4 Standard灰', () => { scene.overrideMaterial = grey(THREE.MeshStandardMaterial, { roughness: 1 }); });
-    shot('5 Standard无环境图', () => { scene.overrideMaterial = grey(THREE.MeshStandardMaterial, { roughness: 1, defines: { D5: 1 } }); scene.environment = null; }, () => { scene.environment = env0; });
+    shot('5 Standard无环境图', () => { scene.overrideMaterial = grey(THREE.MeshStandardMaterial, { roughness: 1, defines: { D5: 1 } }); scene.environment = null; }, () => { scene.environment = envRT.texture; });
     shot('6 Standard只半球光', () => { scene.overrideMaterial = grey(THREE.MeshStandardMaterial, { roughness: 1, defines: { D6: 1 } }); sun.visible = false; pts.forEach(l => l.visible = false); }, () => { sun.visible = true; pts.forEach(l => l.visible = true); });
-    shot('7 Standard只太阳', () => { scene.overrideMaterial = grey(THREE.MeshStandardMaterial, { roughness: 1, defines: { D7: 1 } }); hemi.visible = false; scene.environment = null; pts.forEach(l => l.visible = false); }, () => { hemi.visible = true; scene.environment = env0; pts.forEach(l => l.visible = true); });
+    shot('7 Standard只太阳', () => { scene.overrideMaterial = grey(THREE.MeshStandardMaterial, { roughness: 1, defines: { D7: 1 } }); hemi.visible = false; scene.environment = null; pts.forEach(l => l.visible = false); }, () => { hemi.visible = true; scene.environment = envRT.texture; pts.forEach(l => l.visible = true); });
     shot('8 Standard无点光源', () => { scene.overrideMaterial = grey(THREE.MeshStandardMaterial, { roughness: 1, defines: { D8: 1 } }); pts.forEach(l => l.visible = false); }, () => { pts.forEach(l => l.visible = true); });
     const patched = { fpv: THREE.ShaderChunk.fog_pars_vertex, fv: THREE.ShaderChunk.fog_vertex, fpf: THREE.ShaderChunk.fog_pars_fragment, ff: THREE.ShaderChunk.fog_fragment, op: THREE.ShaderChunk.opaque_fragment };
     const setCh = c => { THREE.ShaderChunk.fog_pars_vertex = c.fpv; THREE.ShaderChunk.fog_vertex = c.fv; THREE.ShaderChunk.fog_pars_fragment = c.fpf; THREE.ShaderChunk.fog_fragment = c.ff; THREE.ShaderChunk.opaque_fragment = c.op; };
     shot('9 Standard原版片段', () => { setCh(CHUNK0); scene.overrideMaterial = grey(THREE.MeshStandardMaterial, { roughness: 1, defines: { D9: 1 } }); }, () => setCh(patched));
     shot('10 Standard无雾', () => { scene.overrideMaterial = grey(THREE.MeshStandardMaterial, { roughness: 1, defines: { D10: 1 } }); scene.fog = null; }, () => { scene.fog = fog0; });
     shot('11 原场景无雾', () => { scene.fog = null; allMats(m => m.needsUpdate = true); }, () => { scene.fog = fog0; allMats(m => m.needsUpdate = true); });
-    shot('12 原场景无环境图', () => { scene.environment = null; allMats(m => m.needsUpdate = true); }, () => { scene.environment = env0; allMats(m => m.needsUpdate = true); });
+    shot('12 原场景无环境图', () => { scene.environment = null; allMats(m => m.needsUpdate = true); }, () => { scene.environment = envRT.texture; allMats(m => m.needsUpdate = true); });
     // the full post chain as shown on screen
     composer.render(); const cv = document.createElement('canvas'); cv.width = w; cv.height = h; const g = cv.getContext('2d'); g.drawImage(renderer.domElement, 0, 0, w, h); const d = g.getImageData(0, 0, w, h).data; let s = 0; for (let i = 0; i < d.length; i += 4) s += (d[i] + d[i + 1] + d[i + 2]) / 3;
     rows.push('13 屏幕最终: 均值 ' + (s / (w * h)).toFixed(1) + ' | 曝光 ' + finalPass.uniforms.toneMappingExposure.value.toFixed(2) + ' 平均亮度 ' + (finalPass.avg || 0).toFixed(3));

@@ -15,6 +15,7 @@
 | 枪械、手套、手臂模型和动画（`dist/models/w_*`）："fps animated carbine"、"shotgun animated"、"fps pistol Animated"，由 `tools/pack_weapons.py` 重新打包（合并手臂贴图、压缩、去掉多余数据） | bumstrum，Sketchfab：[步枪](https://sketchfab.com/3d-models/62977bb4c53047a185b9f3a0cdf56b87)、[霰弹枪](https://sketchfab.com/3d-models/226237e0f49c4f69a9fc5a78df6a236c)、[手枪](https://sketchfab.com/3d-models/a8cdd6c2e936484aaf67e1786c8320d9) | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
 | 汽车模型（`dist/models/cars*`）："Generic passenger car pack"，由 `tools/blender_cars.py` 处理（改尺寸、分离车漆颜色、加安省车牌、合并图集、做远处简化版） | comrade1280，[Sketchfab](https://sketchfab.com/3d-models/20f9af9b8a404d5cb022ac6fe87f21f5) | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
 | 磨损遮罩（`dist/tex/wear.webp`）：旧沥青航拍、掉漆混凝土两张扫描 + 自制雨水流痕，由 `tools/build_wear.py` 合成 | [Poly Haven](https://polyhaven.com)：aerial_asphalt_01、painted_concrete | CC0 |
+| 黄昏天空（`dist/tex/sky.webp`），由 `tools/build_sky.py` 镜像、转向并压缩 | [Poly Haven](https://polyhaven.com/a/belfast_sunset_puresky)：Belfast Sunset (Pure Sky) | CC0 |
 | 环境光遮蔽 | [N8AO](https://github.com/N8python/n8ao) | CC0 |
 | 渲染引擎 | [three.js](https://threejs.org) | MIT |
 | 字体 Oswald、Barlow Condensed、Noto Sans SC | Google Fonts | SIL OFL |
