@@ -62,7 +62,9 @@ const BARK = [0.13, 0.105, 0.085], V = (x, y, z) => new THREE.Vector3(x, y, z), 
 
 // templates are 10 m tall with a crown radius of 3.5 m; instances scale them to the measured size
 const H0 = 10, R0 = 3.5;
-function deciduous(seed, tex, near) {
+// near: 1 full, 0 middle distance, -1 far away (a few large cards)
+function deciduous(seed, tex, lod) {
+  const near = lod > 0, dot = lod < 0;
   const r = rng(seed), B = new Builder(), fork = V((r() - 0.5) * 0.3, 2.7 + r() * 0.5, (r() - 0.5) * 0.3), C = V(0, 6.3, 0);
   // the crown is a cluster of lobes, each a rounded mass of foliage
   const lobes = [[V(0, 7.9, 0), 1.9]]; const n1 = 5 + Math.floor(r() * 2); for (let i = 0; i < n1; i++) { const a = (i + r() * 0.5) / n1 * 6.28, d = 1.5 + r() * 0.5; lobes.push([V(Math.cos(a) * d, 4.6 + r() * 1.1, Math.sin(a) * d), 1.45 + r() * 0.4]); }
@@ -75,14 +77,15 @@ function deciduous(seed, tex, near) {
     const f = dir.clone().add(V(r() - 0.5, r() - 0.5, r() - 0.5).multiplyScalar(1.5)).normalize(), x = f.clone().cross(Math.abs(f.y) > 0.9 ? V(1, 0, 0) : UP).normalize(), yv = x.clone().cross(f), t = r() * 6.28;
     B.card(p, x.clone().multiplyScalar(Math.cos(t) * s).addScaledVector(yv, Math.sin(t) * s), yv.clone().multiplyScalar(Math.cos(t) * s).addScaledVector(x, -Math.sin(t) * s), nrm, tex, (0.5 + 0.5 * depth * depth) * (0.82 + 0.18 * nrm.y) * (0.88 + r() * 0.24));
   };
-  const N = near ? 22 : 6, sz = near ? 0.72 : 0.98;
+  const N = near ? 22 : dot ? 1 : 6, sz = near ? 0.72 : dot ? 1.75 : 0.98;
   for (const [c, R] of lobes) for (let k = 0; k < N; k++) { const y = 1 - (k + 0.5) / N * 1.75, a = k * 2.39996 + r(), h = Math.sqrt(Math.max(0, 1 - y * y)), dir = V(Math.cos(a) * h, y, Math.sin(a) * h); put(c.clone().addScaledVector(dir, R * (0.45 + r() * 0.6)), dir, sz * (0.7 + r() * 0.6)); }
-  const M = near ? 150 : 46; for (let k = 0; k < M; k++) { const y = 1 - (k + 0.5) / M * 1.8, a = k * 2.39996, h = Math.sqrt(Math.max(0, 1 - y * y)), dir = V(Math.cos(a) * h, y, Math.sin(a) * h), q = 0.72 + r() * 0.36; put(V(dir.x * 3.1 * q, 6.4 + dir.y * (dir.y > 0 ? 3.2 : 2.5) * q, dir.z * 3.1 * q), dir, sz * (0.6 + r() * 0.55)); }
+  const M = near ? 150 : dot ? 17 : 46; for (let k = 0; k < M; k++) { const y = 1 - (k + 0.5) / M * 1.8, a = k * 2.39996, h = Math.sqrt(Math.max(0, 1 - y * y)), dir = V(Math.cos(a) * h, y, Math.sin(a) * h), q = 0.72 + r() * 0.36; put(V(dir.x * 3.1 * q, 6.4 + dir.y * (dir.y > 0 ? 3.2 : 2.5) * q, dir.z * 3.1 * q), dir, sz * (0.6 + r() * 0.55)); }
   return B.geometry();
 }
-function conifer(near) {
+function conifer(lod) {
+  const near = lod > 0;
   const r = rng(808), B = new Builder(); B.tube(V(0, -0.1, 0), V(0, 9.2, 0), 0.2, 0.03, near ? 6 : 4, 0.6);
-  const tiers = near ? 13 : 6; for (let t = 0; t < tiers; t++) {
+  const tiers = near ? 13 : lod < 0 ? 4 : 6; for (let t = 0; t < tiers; t++) {
     const k = t / tiers, y = 1.1 + k * 8.6, R = R0 * (1 - k) ** 0.85 + 0.25, n = near ? 9 - Math.floor(k * 4) : 5;
     for (let i = 0; i < n; i++) { const a = (i / n + r() * 0.1) * 6.28 + t * 0.7, d = V(Math.cos(a), -0.32 - r() * 0.15, Math.sin(a)).normalize(), side = V(-Math.sin(a), (r() - 0.5) * 0.7, Math.cos(a)).normalize(); B.card(V(0, y, 0).addScaledVector(d, R * 0.52), d.clone().multiplyScalar(R * 0.55), side.multiplyScalar((near ? 0.5 : 0.85) * (0.5 + R * 0.28)), V(d.x, 0.75, d.z).normalize(), 'needle', 0.5 + 0.5 * k); }
   }
@@ -131,7 +134,7 @@ function foliageMaterial(sunDir) {
 const GREENS = ['#7d9150', '#6f8547', '#88984f', '#667f45', '#919a4c'], TURN = ['#c0a040', '#c98a3c', '#b8663a'];
 export function buildTrees(scene, trees, hedges, sunDir, nearR = 48, cull = null, shrubs = []) {
   const r = rng(61), mat = foliageMaterial(sunDir), grp = new THREE.Group(); grp.name = 'trees'; scene.add(grp);
-  const T = [[511, 'broad'], [622, 'fine'], [733, 'broad'], null], geo = lod => T.map(t => t ? deciduous(t[0], t[1], lod) : conifer(lod)), gNear = geo(true), gFar = geo(false);
+  const T = [[511, 'broad'], [622, 'fine'], [733, 'broad'], null], geo = lod => T.map(t => t ? deciduous(t[0], t[1], lod) : conifer(lod)), gNear = geo(1), gFar = geo(0), gDot = cull ? geo(-1) : null, DOT = 62;
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), p = V(0, 0, 0), s = V(0, 0, 0), col = new THREE.Color(), ZERO = new THREE.Matrix4().makeScale(0, 0, 0);
   const chunks = new Map(), all = [];
   for (const t of trees) {
@@ -140,7 +143,7 @@ export function buildTrees(scene, trees, hedges, sunDir, nearR = 48, cull = null
     const o = { x: t.x, z: t.z, k, m: m4.clone(), c: col.clone(), near: false }; all.push(o); const id = cull ? k : k + '|' + Math.floor(t.x / 260) + '|' + Math.floor(t.z / 260); if (!chunks.has(id)) chunks.set(id, []); chunks.get(id).push(o);
   }
   // far trees in 260 m chunks so the camera can cull them; phones cull tree by tree instead (cull.js), in 4 draw calls
-  for (const L of chunks.values()) { const im = new THREE.InstancedMesh(gFar[L[0].k], mat, L.length); L.forEach((o, i) => { o.im = im; o.i = i; im.setMatrixAt(i, o.m); im.setColorAt(i, o.c); }); im.computeBoundingSphere(); im.receiveShadow = true; im.matrixAutoUpdate = false; grp.add(im); if (cull) L.it = cull.add(im); L.forEach(o => { o.it = L.it; }); }
+  for (const L of chunks.values()) { const im = new THREE.InstancedMesh(gFar[L[0].k], mat, L.length); L.forEach((o, i) => { o.im = im; o.i = i; im.setMatrixAt(i, o.m); im.setColorAt(i, o.c); }); im.computeBoundingSphere(); im.receiveShadow = true; im.matrixAutoUpdate = false; grp.add(im); if (cull) { L.it = cull.add(im, { far: DOT + 0.6, cut: true }); const dot = im.clone(); dot.geometry = gDot[L[0].k]; dot.name = 'treeDots'; grp.add(dot); cull.add(dot, { from: DOT, far: 400 }); } L.forEach(o => { o.it = L.it; }); }
   const MOST = 20, CAP = 90, near = gNear.map(g => { const im = new THREE.InstancedMesh(g, mat, CAP); im.setColorAt(0, col); im.count = 0; im.frustumCulled = false; im.userData.dynamic = true; im.castShadow = im.receiveShadow = true; im.matrixAutoUpdate = false; grp.add(im); return im; });
   if (hedges.length) { const im = new THREE.InstancedMesh(hedge(), mat, hedges.length); hedges.forEach((h, i) => { im.setMatrixAt(i, m4.compose(p.set(h[0], 0, h[1]), q.setFromAxisAngle(UP, h[2]), s.set(h[3] / 2, 0.85 + r() * 0.15, 1))); im.setColorAt(i, col.set('#5d7446').multiplyScalar(0.85 + r() * 0.25)); }); im.computeBoundingSphere(); im.receiveShadow = true; im.matrixAutoUpdate = false; grp.add(im); }
   if (shrubs.length) { const im = new THREE.InstancedMesh(shrub(), mat, shrubs.length); im.name = 'shrubs'; shrubs.forEach(([x, z, y, w, h, a, c], i) => { im.setMatrixAt(i, m4.compose(p.set(x, y, z), q.setFromAxisAngle(UP, a), s.set(w, h, w))); im.setColorAt(i, col.set(c).multiplyScalar(0.85 + r() * 0.3)); }); im.computeBoundingSphere(); im.receiveShadow = true; im.matrixAutoUpdate = false; grp.add(im); if (cull) cull.add(im, { far: 75 }); }

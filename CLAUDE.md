@@ -38,6 +38,8 @@ src/facade.js      立面模块实例化（近细远简）、开间排列 layBay
 src/trees.js       有叶的树和绿篱（叶片卡片、风、远近两级）；树的位置大小来自 data_tl.js
 src/world.js       碰撞网格、道路、地面、路灯、信号灯、车、树、边界、小地图；调用 buildCity()
 src/cull.js        手机用的实例剔除 InstanceCuller：视锥、距离、背面模块；阴影重画那一帧保留四周一圈
+src/slim.js        手机用：共用顶点 weld()、大网格分块 slim()、远处粗模 cluster()；mesh.userData.far 是距离上限（米）
+src/dynres.js      自动分辨率的策略（纯逻辑，有单元测试）
 src/gas.js         加油站 5571 Yonge（虚构品牌 FINCH FUEL）：GAS.site 地块、雨棚、加油机、价格立柱、GAS_CARS；便利店门面在 shops.js 的 FRONTS（b: 60）
 src/park.js        Olive Square 公园（5575 Yonge）：自己的坐标系（e 离街、s 沿街）、铺装、石墙、草坡、花池；parkHeight() 地面高度、parkShrubs() 灌木
 src/street.js      人行道、斑马线、围栏、电线杆、高压塔、消防栓、站牌；nearestRoad()
@@ -81,7 +83,10 @@ tests/e2e/shots.mjs  固定机位截图（shops* 是商铺，car-<车型>-front|
 - 手机走 `quality.small`：`W.cullView()` 每帧打包可见实例；新增的大批量实例要 `culler.add()`，会动的设 `userData.dynamic`。
 - 阴影图不是每帧重画（`cullTick()`），会动的东西在手机上没有实时影子，僵尸用 `blobs`。
 - 不要切换灯的 `visible`（会触发全部着色器重编译），改 `intensity`。不要同步 `readPixels`。
-- 手机中画质的目标：平常一帧约 200 次调用、140 万三角形以内。
+- 手机中画质的目标：平常一帧约 220 次调用、80 万三角形、130 万顶点以内。真机上降分辨率不能提帧率，所以先省顶点（D-45）。
+- 手机的场景和枪由 `PhoneScenePass`（post.js）画进一张 4 倍多重采样的图，画布固定 2 倍，`makeFinalPass(true)` 负责放大；受伤红屏也在这里。`#nomsaa` 可以关掉多重采样。
+- 自动分辨率和开局预热在自动化环境里会跳过；改了它们要把 `navigator.webdriver` 改成 false 实际跑一遍。
+- 手机截图用真实页面大小 744×340、DPR 3，并带上 HUD（冒烟测试的 `iphone-hud.png`）。
 
 ## 关键约定
 - 地面高度用 `W.height(x, z)`（公园草坡、花池，其他地方是 0）；矮的障碍物给 `col.addLine/addPoly` 传高度 `top`，子弹才能从上面飞过（D-44）。

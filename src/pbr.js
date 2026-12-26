@@ -160,13 +160,13 @@ export function wetPatch(sh, damp = '1.0', pud = '1.0') { // GLSL expressions: h
       for (int i = 0; i < 20; i++) { vec2 uv = (o.xz + R.xz * t - uTrkO.xy) / uTrkO.z; if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) break;
         if (textureLod(uCity, uv, 0.0).r * 170.0 > R.y * t + 0.4) { float a = t0, b = t; /* found something: close in on its near face */
           for (int k = 0; k < 4; k++) { float m = (a + b) * 0.5; if (textureLod(uCity, (o.xz + R.xz * m - uTrkO.xy) / uTrkO.z, 0.0).r * 170.0 > R.y * m + 0.4) b = m; else a = m; }
-          vec2 q = o.xz + R.xz * b; float y = R.y * b; vec3 s = textureLod(uCity, (q - uTrkO.xy) / uTrkO.z, 0.0).rgb;
-          return vec4(mix(vec3(0.075, 0.07, 0.085) * (0.5 + s.g) + vec3(0.34, 0.23, 0.14) * s.g * smoothstep(12.0, 45.0, y), vec3(0.02, 0.03, 0.014), step(0.5, s.b)), 1.0); }
+          vec2 q = o.xz + R.xz * b; float y = R.y * b, top = textureLod(uCity, (q + R.xz * 0.8 - uTrkO.xy) / uTrkO.z, 0.0).r * 170.0; vec3 s = textureLod(uCity, (q + normalize(R.xz + 1e-4) * 2.0 - uTrkO.xy) / uTrkO.z, 0.0).rgb;
+          return vec4(mix(vec3(0.075, 0.07, 0.085) * (0.5 + s.g) + vec3(0.34, 0.23, 0.14) * s.g * smoothstep(12.0, 45.0, y), vec3(0.02, 0.03, 0.014), smoothstep(0.3, 0.7, s.b)), smoothstep(-0.5, 3.5, top - y)); } /* roof lines fade out over a few metres: no steps from the coarse map */
         t0 = t; t *= 1.28; }
       return vec4(0.0); }`)
     .replace('#include <map_fragment>', '#include <map_fragment>\ngTrk = wearTrk(vWw.xz);')
     .replace('#include <emissivemap_fragment>', `{
-      float wd = ${pud} > 0.0 ? wetDepth(vWw.xz, gTrk, ${pud}) : -9.0; wPud = smoothstep(0.0, 0.13, wd) * uWet; float film = smoothstep(-0.22, 0.02, wd) * uWet; wDamp = wetDamp(vWw.xz) * uWet * (${damp});
+      float wd = ${pud} > 0.0 ? wetDepth(vWw.xz, gTrk, ${pud}) : -9.0; wPud = smoothstep(0.0, 0.13, wd) * uWet; float film = smoothstep(-0.5, 0.06, wd) * uWet; wDamp = wetDamp(vWw.xz) * uWet * (${damp});
       diffuseColor.rgb *= mix(1.0, 0.5, wDamp) * mix(1.0, 0.62, film) * mix(1.0, 0.6, wPud);
       roughnessFactor = mix(roughnessFactor, 0.44, wDamp); roughnessFactor = mix(roughnessFactor, 0.27, film); roughnessFactor = mix(roughnessFactor, 0.1, wPud);
       normal = normalize(mix(normal, normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz), max(film * 0.6, wPud)));
@@ -183,10 +183,11 @@ export function wetPatch(sh, damp = '1.0', pud = '1.0') { // GLSL expressions: h
       }
       #if defined(USE_ENVMAP) && defined(ENVMAP_TYPE_CUBE_UV)
       else if (uCityOn > 0.5 && wPud * fres > 0.01) {
-        vec3 R = vec3(-Vw.x, max(Vw.y, 0.004), -Vw.z); vec4 h = cityRefl(vWw, R);
+        vec3 R = vec3(-Vw.x, max(Vw.y, 0.004), -Vw.z); R.xz += (vec2(wn(vWw.xz * 2.3), wn(vWw.zx * 2.3 + 5.0)) - 0.5) * 0.05; /* the water is never quite still */ vec4 h = cityRefl(vWw, R);
         refl = mix(textureCubeUV(envMap, envMapRotation * R, 0.06).rgb * 0.5, h.rgb, h.a);
       }
       #endif
+      { vec3 g = reflectedLight.directSpecular; outgoingLight -= g; outgoingLight += g * 0.55 / (1.0 + 2.2 * dot(g, vec3(0.3, 0.59, 0.11))); } /* the low sun on a rough wet street is a sheen, not a white sheet */
       refl *= vec3(0.62, 0.64, 0.66) / (1.0 + 0.7 * dot(refl, vec3(0.3, 0.59, 0.11))); /* murky street water, and the glare of the sunset held back, so puddles do not read as snow */
       float amt = max(uReflOn, uCityOn) * wPud * mix(fres, 1.0, 0.1); /* only standing water mirrors; damp asphalt keeps its own (rougher) specular */
       outgoingLight = mix(outgoingLight, refl, clamp(amt, 0.0, 1.0));
@@ -200,8 +201,8 @@ const PAVE_GLSL = `vec3 paveOld(vec3 c, vec2 p, float px){
     float slab = mix(1.0, ho < 0.07 ? 1.16 : ho > 0.9 ? 0.8 : 0.93 + 0.13 * ho, 1.0 - smoothstep(0.15, 0.6, px));
     vec2 gc = floor(p / 0.31), gf = fract(p / 0.31) - 0.5; float gh = fract(sin(dot(gc, vec2(127.1, 311.7))) * 43758.5453); vec2 go = vec2(fract(gh * 37.0), fract(gh * 91.0)) - 0.5;
     float gum = step(0.86, gh) * (1.0 - smoothstep(0.05, 0.075, length(gf - go * 0.7))) * k;
-    float dirt = clamp(smoothstep(0.34, 0.75, bl) * 0.42 + gTrk.g * 0.5, 0.0, 0.75);
-    c *= slab * (0.62 + 0.76 * old); c = mix(c, c * vec3(0.5, 0.47, 0.43), dirt); return mix(c, vec3(0.05, 0.048, 0.046), gum * 0.6); }`;
+    float dirt = clamp(smoothstep(0.34, 0.75, bl) * 0.42 + gTrk.g * 0.32, 0.0, 0.6);
+    c *= slab * (0.62 + 0.76 * old); c = mix(c, c * vec3(0.5, 0.485, 0.46), dirt); return mix(c, vec3(0.05, 0.048, 0.046), gum * 0.6); }`;
 
 // ground material: photo grass and broom-finished concrete blended by a paved-area mask, both with normals,
 // plus a large-scale variation so the 2 m tiles do not visibly repeat

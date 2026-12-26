@@ -2,6 +2,7 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
+<meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <title>央街芬治 · 黄昏</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -110,28 +111,38 @@ input[type=range]{accent-color:var(--amber);width:120px}
 .tb{position:absolute;display:flex;align-items:center;justify-content:center;border-radius:50%;background:rgba(12,15,19,.42);border:2px solid rgba(233,237,240,.3);color:#e9edf0;font:700 13px/1 "Noto Sans SC",sans-serif;touch-action:none;-webkit-tap-highlight-color:transparent}
 .tb svg{width:46%;height:46%;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
 .tb.on{background:rgba(255,179,92,.35);border-color:var(--amber)}.tb.lit{border-color:var(--amber);color:var(--amber)}
-#tFire{width:96px;height:96px;right:calc(28px + var(--sar));bottom:calc(64px + var(--sab));border-color:rgba(255,74,58,.7)}
+#tFire{width:84px;height:84px;right:calc(22px + var(--sar));bottom:calc(36px + var(--sab));border-color:rgba(255,74,58,.7)}
 #tFire svg{stroke:#ff6a55}
-#tAds{width:64px;height:64px;right:calc(140px + var(--sar));bottom:calc(150px + var(--sab))}
-#tReload{width:56px;height:56px;right:calc(150px + var(--sar));bottom:calc(64px + var(--sab))}
-#tJump{width:56px;height:56px;right:calc(36px + var(--sar));bottom:calc(178px + var(--sab))}
-#tSwap{width:52px;height:52px;right:calc(108px + var(--sar));bottom:calc(230px + var(--sab))}
-#tLight{width:44px;height:44px;right:calc(220px + var(--sar));bottom:calc(22px + var(--sab))}
-#tPause{width:44px;height:44px;left:50%;top:calc(10px + var(--sat));transform:translateX(160px)}
+#tJump{width:50px;height:50px;right:calc(18px + var(--sar));bottom:calc(132px + var(--sab))}
+#tAds{width:58px;height:58px;right:calc(80px + var(--sar));bottom:calc(128px + var(--sab))}
+#tReload{width:50px;height:50px;right:calc(120px + var(--sar));bottom:calc(68px + var(--sab))}
+#tSwap{width:46px;height:46px;right:calc(122px + var(--sar));bottom:calc(12px + var(--sab))}
+#tLight{width:40px;height:40px;right:calc(150px + var(--sar));bottom:calc(136px + var(--sab))}
+#tPause{width:38px;height:38px;right:calc(14px + var(--sar));top:calc(10px + var(--sat))}
 #rotate{display:none;position:fixed;inset:0;z-index:20;background:#07090c;color:var(--ink);align-items:center;justify-content:center;flex-direction:column;gap:14px;text-align:center;padding:24px}
 #rotate svg{width:64px;height:64px;stroke:var(--amber);fill:none;stroke-width:2}
 @media (orientation:portrait) and (pointer:coarse){body.playing #rotate{display:flex}}
 body.touch #hint{display:none}
-body.touch #ammo{bottom:calc(10px + var(--sab));right:calc(290px + var(--sar))}
-body.touch #ammo #am{font-size:34px}
-body.touch #hpw{left:calc(16px + var(--sal));top:calc(100px + var(--sat));bottom:auto;width:180px}
-body.touch #loc{left:calc(16px + var(--sal));top:calc(10px + var(--sat));font-size:13px;padding:5px 10px}
-body.touch #stats{left:calc(16px + var(--sal));top:calc(46px + var(--sat));font-size:12px}
-body.touch #mmw{width:112px;height:112px;right:calc(12px + var(--sar));top:calc(10px + var(--sat))}
-body.touch #mm{width:108px;height:108px}
-body.touch #fps{top:calc(126px + var(--sat));right:calc(14px + var(--sar))}
-body.touch #wave{top:calc(52px + var(--sat))}
-body.touch #cmpw{top:calc(8px + var(--sat));width:220px}
+/* phones: map, place and score top left, heading and wave top centre, life and rounds bottom centre between the thumbs */
+body.touch #hud{text-shadow:0 1px 3px rgba(0,0,0,.85),0 0 6px rgba(0,0,0,.45)}
+body.touch #stats,body.touch #next,body.touch .lbl span,body.touch #wn,body.touch #fps,body.touch #rs{color:#e3e8ec}
+body.touch #cmp{filter:drop-shadow(0 1px 1px rgba(0,0,0,.8))}
+body.touch #mmw{left:calc(12px + var(--sal));right:auto;top:calc(10px + var(--sat));width:92px;height:92px}
+body.touch #mm{width:88px;height:88px}
+body.touch #loc{left:calc(114px + var(--sal));top:calc(12px + var(--sat));width:172px;font-size:12.5px;padding-left:8px}
+body.touch #loc:before{display:none}
+body.touch #stats{left:calc(124px + var(--sal));top:calc(48px + var(--sat));font-size:11px;letter-spacing:.1em}
+body.touch #stats b{font-size:15px;margin:0 9px 0 4px}
+body.touch #cmpw{top:calc(6px + var(--sat));width:150px}
+body.touch #hdg{font-size:11px;line-height:1;margin-top:-2px}
+body.touch #wave{top:calc(46px + var(--sat));white-space:nowrap}
+body.touch #wv{font-size:14px}body.touch #zl{font-size:12px;margin-left:6px}body.touch #next{font-size:12px;margin:0}
+body.touch #fps{top:calc(20px + var(--sat));right:calc(62px + var(--sar));font-size:11px;color:#aab2b9}
+body.touch #hpw{left:calc(50% - 178px);bottom:calc(12px + var(--sab));width:142px}
+body.touch .lbl{font-size:11px}body.touch .lbl .num{font-size:20px;line-height:1.1}
+body.touch #ammo{left:calc(50% - 20px);right:auto;bottom:calc(8px + var(--sab));text-align:left}
+body.touch #ammo:after{display:none}
+body.touch #ammo #am{font-size:30px}body.touch #ammo #rs{font-size:16px}body.touch #wn{font-size:10px;letter-spacing:.16em}
 body.touch #bn1{font-size:30px}
 body.touch #nolock{display:none!important}
 .keys .tk{display:none}body.touch .keys .kb{display:none}body.touch .keys .tk{display:block}

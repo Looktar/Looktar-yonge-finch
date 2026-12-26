@@ -10,6 +10,7 @@ import { SUN } from './fx.js';
 import { WET, groundMaterial, ribbonMaterial, wornMaterial, WEAR } from './pbr.js';
 import { CARS, pickKind, buildCars } from './cars.js';
 import { buildGasStation, onGasLot, GAS, GAS_CARS, gasCar, GAS_HEDGE } from './gas.js';
+import { slim } from './slim.js';
 import { buildPark, PARK, onPark, parkHeight, parkHit, parkShrubs } from './park.js';
 import { placeClutter } from './clutter.js';
 import { InstanceCuller } from './cull.js';
@@ -143,8 +144,14 @@ function roadWidth(t, lanes, oneway) {
   return (lanes || 1) * 3.2 + 1.4;
 }
 export function parseRoads() {
-  return R.split('\n').map(l => { const f = l.split('|'); const p = dec(f[5]); return fixKerb({ t: f[1], lanes: f[2] ? +f[2] : 0, name: f[3], oneway: f[4] === '1', p }); })
+  const list = R.split('\n').map(l => { const f = l.split('|'); const p = dec(f[5]); return fixKerb({ t: f[1], lanes: f[2] ? +f[2] : 0, name: f[3], oneway: f[4] === '1', p }); })
     .filter(r => r.p.length >= 2 && Math.hypot(r.p[r.p.length - 1][0] - r.p[0][0], r.p[r.p.length - 1][1] - r.p[0][1]) > 0.5);
+  // Yonge Street's two halves join south of Olive Square. The map data brings both to one point, which bent the lanes (and
+  // the cars in them) sideways and left notches in the kerbs: let each half run straight on, and fill the taper after it
+  const move = (from, near, to) => { for (const r of list) if (r.oneway && r.t === 'pri') { const e = [0, r.p.length - 1].find(i => Math.hypot(r.p[i][0] - from[0], r.p[i][1] - from[1]) < 0.6), n = e === 0 ? r.p[1] : r.p[r.p.length - 2]; if (e !== undefined && Math.hypot(n[0] - near[0], n[1] - near[1]) < 0.6) r.p[e] = [...to]; } };
+  move([8.5, 163.5], [13.3, 153.7], [13.9, 163.5]); move([8.5, 163.5], [2, 155], [3.9, 163.5]);
+  for (const [p, w] of [[[[15.5, 187], [13.9, 163.5]], 12], [[[10.3, 188], [3.9, 163.5]], 9.9]]) list.push({ t: 'fill', lanes: 0, name: '', oneway: true, p, fixW: w });
+  return list;
 }
 function ribbon(p, w, y, off, out, uvAlong, along0 = 0) {
   // out: {pos:[], uv:[]}; off = lateral offset of ribbon centre
@@ -242,24 +249,29 @@ function buildRoads(roads, tex) {
   // edge runs across another carriageway (intersections, driveways onto arterials)
   const RS = 0.5, RN = Math.ceil(EXT * 2 / RS), cover = new Int16Array(RN * RN).fill(-1); // owner road index, -2 = several
   roads.forEach((r, ri) => { if (!r.w || r.t === 'ser') return; const h = r.w / 2 + 0.05; for (let i = 0; i < r.p.length - 1; i++) { const a = r.p[i], b = r.p[i + 1]; const L = Math.hypot(b[0] - a[0], b[1] - a[1]); const ux = (b[0] - a[0]) / (L || 1), uz = (b[1] - a[1]) / (L || 1); for (let s = -h; s <= L + h; s += 0.25) { const x = a[0] + ux * s, z = a[1] + uz * s; for (let o = -h; o <= h; o += 0.25) { const ix = Math.floor((x - uz * o + EXT) / RS), iz = Math.floor((z + ux * o + EXT) / RS); if (ix >= 0 && iz >= 0 && ix < RN && iz < RN) { const kk = ix + iz * RN; cover[kk] = cover[kk] === -1 || cover[kk] === ri ? ri : -2; } } } } });
-  const covered = (x, z, self) => { const ix = Math.floor((x + EXT) / RS), iz = Math.floor((z + EXT) / RS); if (ix < 0 || iz < 0 || ix >= RN || iz >= RN) return false; const k = cover[ix + iz * RN]; return k === -2 || (k >= 0 && k !== self); };
-  const curb = { pos: [], uv: [], nrm: [] }, gutter = { pos: [], uv: [] };
-  const CH = 0.15, CW = 0.22;
-  const quad = (o, A, B, C, D, n) => { for (const q of [A, B, C, A, C, D]) { o.pos.push(q[0], q[1], q[2]); o.uv.push(q[3], q[4]); if (o.nrm) o.nrm.push(n[0], n[1], n[2]); } };
+  const drive = new Uint8Array(RN * RN); // driveways: the kerb is lowered there
+  for (const r of roads) if (r.t === 'ser' && r.w) for (let i = 0; i < r.p.length - 1; i++) { const a = r.p[i], b = r.p[i + 1], L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, h = r.w / 2; for (let s = 0; s <= L; s += 0.4) for (let o = -h; o <= h; o += 0.4) { const ix = Math.floor((a[0] + (b[0] - a[0]) * s / L - (b[1] - a[1]) / L * o + EXT) / RS), iz = Math.floor((a[1] + (b[1] - a[1]) * s / L + (b[0] - a[0]) / L * o + EXT) / RS); if (ix >= 0 && iz >= 0 && ix < RN && iz < RN) drive[ix + iz * RN] = 1; } }
+  const covered = (x, z, self) => { const ix = Math.floor((x + EXT) / RS), iz = Math.floor((z + EXT) / RS); if (ix < 0 || iz < 0 || ix >= RN || iz >= RN) return false; if (drive[ix + iz * RN]) return true; const k = cover[ix + iz * RN]; return k === -2 || (k >= 0 && k !== self); };
+  const curb = { pos: [], uv: [], nrm: [] }, gutter = { pos: [], uv: [] }, apron = { pos: [], uv: [] };
+  const CH = 0.13, CW = 0.2;
+  const quad = (o, A, B, C, D, n) => { // corners in the order that makes the face look along n: the other way round it was lit from below, a black-brown band
+    if (n) { const u = [B[0] - A[0], B[1] - A[1], B[2] - A[2]], v = [D[0] - A[0], D[1] - A[1], D[2] - A[2]]; if ((u[1] * v[2] - u[2] * v[1]) * n[0] + (u[2] * v[0] - u[0] * v[2]) * n[1] + (u[0] * v[1] - u[1] * v[0]) * n[2] < 0) [B, D] = [D, B]; }
+    for (const q of [A, B, C, A, C, D]) { o.pos.push(q[0], q[1], q[2]); o.uv.push(q[3], q[4]); if (o.nrm) o.nrm.push(n[0], n[1], n[2]); } };
   for (const r of roads) {
-    if (!RW[r.t] && r.t !== 'res' && r.t !== 'unc') continue;
+    if (!RW[r.t] && r.t !== 'res' && r.t !== 'unc' && r.t !== 'fill') continue;
     for (const side of [-1, 1]) for (let i = 0; i < r.p.length - 1; i++) {
       const a = r.p[i], b = r.p[i + 1]; const L = Math.hypot(b[0] - a[0], b[1] - a[1]); if (L < 0.5) continue;
       const tx = (b[0] - a[0]) / L, tz = (b[1] - a[1]) / L, nx = -tz * side, nz = tx * side;
-      const n = Math.ceil(L / 2);
-      for (let k = 0; k < n; k++) {
-        const s0 = L * k / n, s1 = L * (k + 1) / n, sm = (s0 + s1) / 2;
-        const off = r.w / 2, mx = a[0] + tx * sm + nx * (off + 0.4), mz = a[1] + tz * sm + nz * (off + 0.4);
-        if (covered(mx, mz, roads.indexOf(r))) continue;
-        const P = (s, o, y, u, v) => [a[0] + tx * s + nx * o, y, a[1] + tz * s + nz * o, u, v];
-        quad(curb, P(s0, off, 0.03, s0, 0), P(s1, off, 0.03, s1, 0), P(s1, off, CH, s1, 0.15), P(s0, off, CH, s0, 0.15), [-nx, 0, -nz]); // kerb face
-        quad(curb, P(s0, off, CH, s0, 0.15), P(s1, off, CH, s1, 0.15), P(s1, off + CW, CH, s1, 0.37), P(s0, off + CW, CH, s0, 0.37), [0, 1, 0]); // kerb top
-        quad(curb, P(s0, off + CW, CH, s0, 0.37), P(s1, off + CW, CH, s1, 0.37), P(s1, off + CW, 0.012, s1, 0.5), P(s0, off + CW, 0.012, s0, 0.5), [nx, 0, nz]); // back face
+      const n = Math.ceil(L / 2), self = roads.indexOf(r), open = k => { const sm = L * (k + 0.5) / n, off = r.w / 2 + 0.4; return k >= 0 && k < n && !covered(a[0] + tx * sm + nx * off, a[1] + tz * sm + nz * off, self); }, off = r.w / 2;
+      const P = (s, o, y, u, v) => [a[0] + tx * s + nx * o, y, a[1] + tz * s + nz * o, u, v], W7 = (s, o, y) => { const x = a[0] + tx * s + nx * o, z = a[1] + tz * s + nz * o; return [x, y, z, x / 7, z / 7]; };
+      for (let k = 0; k < n; k++) { // one piece per open run; it sinks into the road where another street or a driveway takes over
+        if (!open(k)) continue; const k0 = k; while (open(k + 1)) k++; const s0 = L * k0 / n, s1 = L * (k + 1) / n, d0 = k0 > 0, d1 = k < n - 1; if (s1 - s0 < 3.2 && (d0 || d1)) continue;
+        const T = Math.min(0.9, (s1 - s0) / 3), cuts = [[s0, d0 ? 0.035 : CH], ...(d0 ? [[s0 + T, CH]] : []), ...(d1 ? [[s1 - T, CH]] : []), [s1, d1 ? 0.035 : CH]];
+        for (let q = 0; q + 1 < cuts.length; q++) { const [p0, h0] = cuts[q], [p1, h1] = cuts[q + 1];
+          quad(curb, P(p0, off, 0.02, p0, 0), P(p1, off, 0.02, p1, 0), P(p1, off, h1, p1, 0.15), P(p0, off, h0, p0, 0.15), [-nx, 0, -nz]); // kerb face
+          quad(curb, P(p0, off, h0, p0, 0.15), P(p1, off, h1, p1, 0.15), P(p1, off + CW, h1, p1, 0.37), P(p0, off + CW, h0, p0, 0.37), [0, 1, 0]); // kerb top
+          quad(apron, W7(p0, off + CW, h0 - 0.004), W7(p1, off + CW, h1 - 0.004), W7(p1, off + CW + 1.1, 0.013), W7(p0, off + CW + 1.1, 0.013)); // the pavement falls back to ground level behind it
+        }
         quad(gutter, P(s0, off - 0.45, 0.036, 0, 0), P(s1, off - 0.45, 0.036, 0, 0), P(s1, off, 0.036, 0, 0), P(s0, off, 0.036, 0, 0), [0, 1, 0]);
       }
     }
@@ -267,10 +279,10 @@ function buildRoads(roads, tex) {
   const grp = new THREE.Group();
   if (curb.pos.length) {
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(curb.pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(curb.uv, 2)); g.setAttribute('normal', new THREE.Float32BufferAttribute(curb.nrm, 3)); g.computeBoundingSphere();
-    const cm = wornMaterial({ color: 0x86837e, roughness: 0.92, side: THREE.DoubleSide });
-    const me = new THREE.Mesh(g, cm); me.matrixAutoUpdate = false; me.receiveShadow = true; grp.add(me);
+    const cm = wornMaterial({ color: 0x86837e, roughness: 0.92 });
+    const me = new THREE.Mesh(g, cm); me.matrixAutoUpdate = false; me.receiveShadow = true; me.userData.far = 160; grp.add(me);
     const gm = wornMaterial({ color: 0x7c7973, roughness: 0.95, polygonOffset: true, polygonOffsetFactor: -5 });
-    const gg = geomFrom(gutter); const gme = new THREE.Mesh(gg, gm); gme.matrixAutoUpdate = false; gme.receiveShadow = true; grp.add(gme);
+    const gg = geomFrom(gutter); const gme = new THREE.Mesh(gg, gm); gme.matrixAutoUpdate = false; gme.receiveShadow = true; gme.userData.far = 160; grp.add(gme);
   }
   const roadMat = ribbonMaterial('road', { color: 0x9a9a9a });
   const walkMat = ribbonMaterial('walk', { color: 0xfffcf6 });
@@ -280,7 +292,7 @@ function buildRoads(roads, tex) {
   const mk = (o, m, ro) => { if (!o.pos.length) return; const me = new THREE.Mesh(geomFrom(o), m); me.renderOrder = ro; me.matrixAutoUpdate = false; grp.add(me); };
   for (const m of [roadMat, walkMat, lineMat, yelMat, dashMat]) { m.polygonOffset = true; }
   walkMat.polygonOffsetFactor = -1; roadMat.polygonOffsetFactor = -2; lineMat.polygonOffsetFactor = yelMat.polygonOffsetFactor = dashMat.polygonOffsetFactor = -4;
-  mk(walk, walkMat, 1); mk(asphalt, roadMat, 2); mk(solid, lineMat, 3); mk(yellow, yelMat, 3); mk(dashed, dashMat, 3);
+  mk(walk, walkMat, 1); mk(apron, walkMat, 1); mk(asphalt, roadMat, 2); mk(solid, lineMat, 3); mk(yellow, yelMat, 3); mk(dashed, dashMat, 3);
   { // arrow atlas: straight (left half) and left-turn (right half), white on transparent
     const c = document.createElement('canvas'); c.width = 128; c.height = 512; const g = c.getContext('2d'); g.fillStyle = '#fff';
     const shaft = (x) => g.fillRect(x - 7, 150, 14, 362);
@@ -306,7 +318,7 @@ function pavedMask(roads, bl) {
   for (const r of roads) if (r.t === 'pri' || r.t === 'sec') { g.lineWidth = (r.w + 9) * k; g.beginPath(); r.p.forEach((q, i) => { const [x, y] = P(q[0], q[1]); i ? g.lineTo(x, y) : g.moveTo(x, y); }); g.stroke(); }
   g.fillStyle = '#000';
   for (const line of A.split('\n')) { const f = line.split('|'); if (f[1] !== 'park' && f[1] !== 'gras' && f[1] !== 'pitc') continue; const p = dec(f[2]); if (p.length >= 3) poly(p, 0); }
-  g.fillStyle = g.strokeStyle = '#fff'; poly(GAS.site, 5); poly(PARK.site, 0); // no lawn around the pumps; the park lays its own
+  g.fillStyle = g.strokeStyle = '#fff'; poly(GAS.site, 5); poly([[18, 158], [31, 158], [32, 198], [18, 198]], 0); poly(PARK.site, 0); // no lawn around the pumps; the park lays its own
   // soften the edges a little
   const c2 = document.createElement('canvas'); c2.width = c2.height = S; const g2 = c2.getContext('2d'); g2.filter = 'blur(1.5px)'; g2.drawImage(c, 0, 0);
   const t = new THREE.CanvasTexture(c2); t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping; t.colorSpace = THREE.NoColorSpace; t.flipY = false;
@@ -332,10 +344,10 @@ function wearMap(roads, bl, small) {
 
 // heights around the crossing for the reflections in puddles on phones (pbr.js cityRefl); same square as the wear map
 function cityMap(bl, trees) {
-  const S = 512, [x0, z0, w] = WEAR.uTrkO.value.toArray(), k = S / w, c = document.createElement('canvas'); c.width = c.height = S; const g = c.getContext('2d'), v = h => Math.round(Math.min(1, h / 170) * 255); g.fillStyle = '#000'; g.fillRect(0, 0, S, S);
+  const S = 1024, [x0, z0, w] = WEAR.uTrkO.value.toArray(), k = S / w, c = document.createElement('canvas'); c.width = c.height = S; const g = c.getContext('2d'), v = h => Math.round(Math.min(1, h / 170) * 255); g.fillStyle = '#000'; g.fillRect(0, 0, S, S);
   const L = [...bl.map(b => ({ h: b.H, p: b.p, c: 70 + (b.id * 37) % 110 })), ...trees.map(t => ({ h: t.H, t }))].sort((a, b) => a.h - b.h);
   for (const o of L) { g.fillStyle = `rgb(${v(o.h)},${o.t ? 0 : o.c},${o.t ? 255 : 0})`; g.beginPath(); if (o.t) g.arc((o.t.x - x0) * k, (o.t.z - z0) * k, Math.max(1, (o.t.r || o.h * 0.25) * k), 0, 7); else o.p.forEach((q, i) => g[i ? 'lineTo' : 'moveTo']((q[0] - x0) * k, (q[1] - z0) * k)); g.fill(); }
-  const t = new THREE.CanvasTexture(c); t.flipY = false; t.generateMipmaps = false; t.minFilter = t.magFilter = THREE.NearestFilter; t.colorSpace = THREE.NoColorSpace; WET.uCity.value = t;
+  const t = new THREE.CanvasTexture(c); t.flipY = false; t.generateMipmaps = false; t.minFilter = t.magFilter = THREE.LinearFilter; t.colorSpace = THREE.NoColorSpace; WET.uCity.value = t;
 }
 
 function buildGround(tex, roadMat, mask) {
@@ -382,6 +394,7 @@ function placeAlong(roads, step, offsetFn, filter, cb) {
 export function buildWorld(scene, tex, quality) {
   const col = new Collision();
   const roads = parseRoads();
+  const before = new Set(scene.children); // sky and lamps: not ours to cut up
   const { grp: rg, roadMat, walkMat } = buildRoads(roads, tex); scene.add(rg);
   const culler = quality.small ? new InstanceCuller() : null; // phones: only what the camera sees
   const city = buildCity(roads, col, quality.small); scene.add(city.grp); if (culler) city.facade.useCuller(culler);
@@ -595,10 +608,11 @@ export function buildWorld(scene, tex, quality) {
 
   const stats = { clutter: clutter.count, buildings: bl.length, heights: bl.stats, trees: wood.count, detail: city.detail };
   // everything instanced that is left: small things disappear in the distance, poles and slabs do not
-  const FAR = { clutter: 60, hydrants: 90, furniture: 110, storefronts: 160 }, far = n => FAR[n] || 1e6, W = { loads: 0, cullView: null, sees, culler };
+  const FAR = { clutter: 60, hydrants: 90, furniture: 90, storefronts: 160, utilityPoles: 150, lampPoles: 170, shelters: 130, signals: 170, barriers: 130, balcRail: 130 }, far = n => FAR[n] || 1e6, W = { loads: 0, cullView: null, sees, culler };
   if (culler) {
+    const parts = slim(scene.children.filter(o => !before.has(o)));
     culler.addAll(scene, far); clutter.ready.then(() => { culler.addAll(scene, far); W.loads++; }); fleet.ready.then(() => { W.loads++; });
-    W.cullView = (camera, ring) => { culler.look(camera, ring); follow(camera.position.x, camera.position.z); return culler.pack(); };
+    W.cullView = (camera, ring) => { parts.show(camera.position.x, camera.position.z); culler.look(camera, ring); follow(camera.position.x, camera.position.z); return culler.pack(); };
   }
   return Object.assign(W, { height: parkHeight, groundHit: parkHit, stats, col, lamps, fires, bmat, signalMat, carsReady: fleet.ready, headsFl, poolFlMat, minimap: mm, mmS, named, cars, roads, onRoad, updateLOD });
 }

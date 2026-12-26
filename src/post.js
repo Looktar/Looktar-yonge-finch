@@ -4,8 +4,24 @@
 // and vignette, then outputs sRGB. Replaces three's OutputPass.
 import * as THREE from 'three';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
+import { Pass, FullScreenQuad } from 'three/examples/jsm/postprocessing/Pass.js';
 
-export const LOOK = { agx: 0.3, pow: 1.1, sat: 1.08, ca: 0.0005, sharpen: 0.2, grain: 0.02, vignette: 0.3, shafts: 0.6, streak: 0.05, key: 0.16, minExp: 0.6, maxExp: 2.0, tau: 1.5 };
+// Phones: the street and the gun in one multisampled picture (their GPUs smooth edges on the fly, next to free), then the
+// same clean-up of broken pixels the desktop chain does. Takes the place of three passes there.
+export class PhoneScenePass extends Pass {
+  constructor(scene, camera, over, overCam, overOn, clean, samples) { super(); Object.assign(this, { scene, camera, over, overCam, overOn, samples, rt: null, tried: false }); this.mat = clean.clone(); this.quad = new FullScreenQuad(this.mat); this.needsSwap = true; }
+  setSize(w, h) { if (!this.rt) this.rt = new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, samples: this.samples }); else this.rt.setSize(w, h); }
+  render(r, writeBuffer) {
+    if (!this.tried) { // a phone that cannot multisample this format gets the plain picture instead of a black one
+      this.tried = true; const gl = r.getContext(); r.setRenderTarget(this.rt);
+      if (this.samples && gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) { console.warn('no multisampling on this device'); const { width, height } = this.rt; this.rt.dispose(); this.rt = null; this.samples = 0; this.setSize(width, height); }
+    }
+    const ac = r.autoClear; r.autoClear = false; r.setRenderTarget(this.rt); r.clear(); r.render(this.scene, this.camera); if (this.overOn()) { r.clearDepth(); r.render(this.over, this.overCam); } r.autoClear = ac;
+    this.mat.uniforms.tDiffuse.value = this.rt.texture; r.setRenderTarget(this.renderToScreen ? null : writeBuffer); this.quad.render(r);
+  }
+}
+
+export const LOOK = { agx: 0.3, pow: 1.1, sat: 1.08, ca: 0.00025, sharpen: 0.2, grain: 0.02, vignette: 0.3, shafts: 0.6, streak: 0.05, key: 0.16, minExp: 0.6, maxExp: 2.0, tau: 1.5 };
 
 export function makeFinalPass(small = false) { // small: phones, about a third of the texture reads
   const pass = new ShaderPass({
@@ -13,20 +29,29 @@ export function makeFinalPass(small = false) { // small: phones, about a third o
       tDiffuse: { value: null }, toneMappingExposure: { value: 1 }, uTexel: { value: new THREE.Vector2(1 / 1024, 1 / 1024) }, uTime: { value: 0 },
       uSun: { value: new THREE.Vector3(0.5, 0.5, 0) }, uShafts: { value: LOOK.shafts }, uStreak: { value: LOOK.streak },
       uAgx: { value: LOOK.agx }, uPow: { value: LOOK.pow }, uSat: { value: LOOK.sat }, uCA: { value: LOOK.ca }, uSharpen: { value: LOOK.sharpen }, uGrain: { value: LOOK.grain }, uVig: { value: LOOK.vignette },
-      uSunCol: { value: new THREE.Color(1.0, 0.62, 0.34) },
+      uSunCol: { value: new THREE.Color(1.0, 0.62, 0.34) }, uDmg: { value: 0 }, uLow: { value: 0 },
     },
     vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
     fragmentShader: `
       #include <common>
       #include <tonemapping_pars_fragment>
-      uniform sampler2D tDiffuse; uniform vec2 uTexel; uniform float uTime; uniform vec3 uSun; uniform float uShafts, uStreak, uAgx, uPow, uSat, uCA, uSharpen, uGrain, uVig; uniform vec3 uSunCol;
+      uniform sampler2D tDiffuse; uniform vec2 uTexel; uniform float uTime; uniform vec3 uSun; uniform float uShafts, uStreak, uAgx, uPow, uSat, uCA, uSharpen, uGrain, uVig, uDmg, uLow; uniform vec3 uSunCol;
       varying vec2 vUv;
       float fin(float x){ return ((floatBitsToUint(x) & 0x7f800000u) == 0x7f800000u) ? 0.0 : clamp(x, 0.0, 3e4); }
       float lum(vec3 c){ return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
       vec3 hdr(vec2 uv){ return texture2D(tDiffuse, uv).rgb; }
       vec3 tone(vec3 c){ vec3 a = ACESFilmicToneMapping(c); vec3 g = AgXToneMapping(c); return mix(a, g, uAgx); }
       vec3 grade(vec3 c){ c = pow(max(c, 0.0), vec3(uPow)); float l = lum(c); c = mix(vec3(l), c, uSat); c *= mix(vec3(0.92, 0.98, 1.06), vec3(1.05, 1.0, 0.92), smoothstep(0.1, 0.7, l)); return max(c, 0.0); }
+      ${small ? `/* the picture is drawn smaller than the screen: a sharp cubic enlargement (five reads), kept inside its neighbours so that edges do not ring */
+      vec3 enlarge(vec2 uv){
+        vec2 p = uv / uTexel, c = floor(p - 0.5) + 0.5, f = p - c, w0 = f * (-0.5 + f * (1.0 - 0.5 * f)), w1 = 1.0 + f * f * (-2.5 + 1.5 * f), w2 = f * (0.5 + f * (2.0 - 1.5 * f)), w3 = f * f * (-0.5 + 0.5 * f), w12 = w1 + w2;
+        vec2 a = (c - 1.0) * uTexel, b = (c + w2 / w12) * uTexel, e = (c + 2.0) * uTexel;
+        vec4 s = vec4(hdr(vec2(b.x, a.y)), 1.0) * (w12.x * w0.y) + vec4(hdr(vec2(a.x, b.y)), 1.0) * (w0.x * w12.y) + vec4(hdr(b), 1.0) * (w12.x * w12.y) + vec4(hdr(vec2(e.x, b.y)), 1.0) * (w3.x * w12.y) + vec4(hdr(vec2(b.x, e.y)), 1.0) * (w12.x * w3.y);
+        ivec2 i = ivec2(c), m = textureSize(tDiffuse, 0) - 1; vec3 q0 = texelFetch(tDiffuse, clamp(i, ivec2(0), m), 0).rgb, q1 = texelFetch(tDiffuse, clamp(i + ivec2(1, 0), ivec2(0), m), 0).rgb, q2 = texelFetch(tDiffuse, clamp(i + ivec2(0, 1), ivec2(0), m), 0).rgb, q3 = texelFetch(tDiffuse, clamp(i + 1, ivec2(0), m), 0).rgb;
+        return clamp(s.rgb / s.w, min(min(q0, q1), min(q2, q3)), max(max(q0, q1), max(q2, q3)));
+      }` : ''}
       vec3 shade(vec2 uv){
+        ${small ? 'return enlarge(uv);' : ''} /* no colour fringes on phones: at their resolution they read as broken pixels */
         vec2 d = uv - 0.5; float r = length(d);
         /* chromatic aberration grows towards the edges */
         vec2 ca = d * uCA * (1.0 + 3.0 * r);
@@ -55,6 +80,7 @@ export function makeFinalPass(small = false) { // small: phones, about a third o
         t = max(t + (t - nb) * uSharpen, 0.0);
         t = grade(t);
         vec2 d = uv - 0.5; t *= 1.0 - uVig * smoothstep(0.25, 0.95, length(d * vec2(1.0, 0.8)) * 1.35);
+        ${small ? `if (uDmg + uLow > 0.0) { float l = lum(t); t = mix(vec3(l), t, 1.0 - uLow * 0.55); t = mix(t, vec3(0.2, 0.0, 0.0), smoothstep(0.25, 0.75, length(d)) * uDmg * 0.9); }` : ''}
         vec4 o = sRGBTransferOETF(vec4(clamp(t, 0.0, 1.0), 1.0));
         float g = fract(sin(dot(uv * 1000.0 + uTime * 13.7, vec2(12.9898, 78.233))) * 43758.5453) - 0.5;
         o.rgb += g * uGrain;
