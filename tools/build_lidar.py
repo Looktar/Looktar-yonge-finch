@@ -58,10 +58,10 @@ def main():
     P = {b['id']: Polygon(b['p']).buffer(0) for b in B}
     by = {b['id']: b for b in B}
     lines, stats, newH = [], [], {}
-    # parts standing on another part (min_height well above ground): cut them out of the part below
+    # parts standing on another part: cut them out of the part below, or the podium gets the height of its towers
     kids = {}
     for b in B:
-        if b['mh'] > 14:
+        if b['mh'] > 2:
             for o in B:
                 if o['id'] != b['id'] and o['mh'] < b['mh'] and o['H'] >= b['mh'] - 6 and P[o['id']].contains(Point(b['c'])):
                     kids.setdefault(o['id'], []).append(b['id'])

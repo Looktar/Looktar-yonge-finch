@@ -5,7 +5,7 @@ import { R } from './data_r.js';
 import { A, N } from './data_a.js';
 import { X } from './data_x.js';
 import { buildCity } from './buildings.js';
-import { buildTrees, mergeTrees, lidarTrees } from './trees.js';
+import { buildTrees, mergeTrees, lidarTrees, noTrees } from './trees.js';
 import { SUN } from './fx.js';
 import { WET, groundMaterial, ribbonMaterial, wornMaterial, WEAR } from './pbr.js';
 import { CARS, pickKind, buildCars } from './cars.js';
@@ -549,7 +549,7 @@ export function buildWorld(scene, tex, quality) {
   const cityT = [], inPlay = t => Math.hypot(t.x - PLAY_C[0], t.z - PLAY_C[1]) < PLAY_R + 80;
   for (const t of cityTrees(col, onRoad, r)) if (!onRoad(t[0], t[1])) cityT.push({ x: t[0], z: t[1], H: 4 + Math.min(12, t[2] / 4), ev: !!t[3] });
   for (const f of N.split('\n').map(l => l.split('|')).filter(f => f[0] === 'tree')) { const x = +f[1] / 2, z = +f[2] / 2; if (!cityT.some(t => (t.x - x) ** 2 + (t.z - z) ** 2 < 4)) cityT.push({ x, z, H: 8, ev: false }); }
-  const trees = mergeTrees(cityT, lidarTrees()).filter(t => !onRoad(t.x, t.z) && !col.isBlocked(t.x, t.z));
+  const trees = mergeTrees(cityT, lidarTrees()).filter(t => !noTrees(t.x, t.z) && !onRoad(t.x, t.z) && !col.isBlocked(t.x, t.z));
   cityMap(bl, trees);
   const wood = buildTrees(scene, trees, city.hedges.filter(h => !onRoad(h[0], h[1]) && !col.isBlocked(h[0], h[1])), SUN, quality.tree || 48);
   for (const t of trees) if (inPlay(t)) col.addPoly([[t.x - 0.25, t.z - 0.25], [t.x + 0.25, t.z - 0.25], [t.x + 0.25, t.z + 0.25], [t.x - 0.25, t.z + 0.25]], false);

@@ -11,6 +11,9 @@ const rng = s => () => { s |= 0; s = s + 0x6D2B79F5 | 0; let t = Math.imul(s ^ s
 export function lidarTrees() { let x = 0, z = 0; return TL.split(';').map(s => { const v = s.split(',').map(Number); x += v[0]; z += v[1]; return { x, z, H: v[2], r: v[3] / 2 }; }); }
 
 // joins the city inventory (species group, exact trunk position) with the lidar (true size): nothing is invented
+// The shop pavements of Yonge Street have no trees (Apple Look Around, 2026): what the lidar sees there are lamps, signs and banners.
+export function noTrees(x, z) { const o = x + 3 - (z - 92) * 0.18; return (z > 200 && z < 420 && Math.abs(o) < 20) || (z > -92 && z < -8 && o > 4 && o < 21); }
+
 export function mergeTrees(city, lidar) {
   const cell = new Map(), key = (x, z) => Math.floor(x / 6) + ',' + Math.floor(z / 6), out = [];
   lidar.forEach(t => { const k = key(t.x, t.z); if (!cell.has(k)) cell.set(k, []); cell.get(k).push(t); });
