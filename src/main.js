@@ -12,6 +12,7 @@ import { makeFinalPass, LOOK } from './post.js';
 import { Feel, TUNE as FEEL } from './feel.js';
 import { buildWorld, makeTextures, EXT, CELL, GN, PLAY_C, PLAY_R, START, rng } from './world.js';
 import { Particles, makeSky, Sfx, SUN } from './fx.js';
+import { carU } from './cars.js';
 import { loadZombieAssets, ZombieActor, zombiePose } from './zombie.js';
 import { isTouch, initTouch } from './touch.js';
 import { initSurf } from './surf.js';
@@ -21,7 +22,7 @@ const $ = id => document.getElementById(id);
 const QUAL = { high: { pr: 1.5, bloom: true, shadow: 4096, aa: true, ao: 'full', lights: 6, refl: 0.6, vol: 14 }, mid: { pr: 1, bloom: true, shadow: 2048, aa: true, ao: 'half', lights: 4, refl: 0.45, vol: 10 }, low: { pr: 0.75, bloom: false, shadow: 0, aa: false, ao: false, lights: 2, refl: 0, vol: 0 } };
 // diagnosis switches: ?nowet or #nowet (artifact links only carry a plain #name); #safe turns all of them off
 const QS = new URLSearchParams(location.search); const HS = location.hash.slice(1); const OFF = k => QS.has('no' + k) || HS === 'no' + k || HS === 'safe';
-const TOUCH = isTouch(); if (TOUCH) { document.body.classList.add('touch'); QUAL.low.pr = 1; QUAL.mid.pr = 1; }
+const TOUCH = isTouch(); if (TOUCH) { document.body.classList.add('touch'); QUAL.low.pr = 1; QUAL.mid.pr = 1; for (const k in QUAL) QUAL[k].small = true; }
 // phones now default to mid too (shadows, bloom, a little volumetric light); applyQuality trims the costly parts on
 // touch devices and dynamic resolution keeps the frame rate. A saved choice from before v0.7.0 is ignored once,
 // because the old default saved 'low' for every phone that had ever pressed Start.
@@ -255,7 +256,7 @@ let ZA = null; const actors = [];
 const zombies = [];
 const TYPES = { walk: { hp: 100, sp: [1.0, 1.6], dmg: 12, sc: 1 }, run: { hp: 70, sp: [3.6, 4.4], dmg: 9, sc: 0.97 }, brute: { hp: 480, sp: [1.4, 1.7], dmg: 28, sc: 1.4 } };
 const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _e = new THREE.Euler(), _v = new THREE.Vector3(), _c = new THREE.Color();
-const assetsReady = Promise.all([loadZombieAssets(ev => { if (ev && ev.total) $('start').textContent = '加载角色 ' + Math.round(ev.loaded / ev.total * 100) + '%'; }), loadWeapons(WEAP, '', TOUCH)]).then(([a]) => {
+const assetsReady = Promise.all([loadZombieAssets(ev => { if (ev && ev.total) $('start').textContent = '加载角色 ' + Math.round(ev.loaded / ev.total * 100) + '%'; }), loadWeapons(WEAP, '', TOUCH), W.carsReady]).then(([a]) => {
   ZA = a; for (let i = 0; i < ZMAX; i++) { const ac = new ZombieActor(a, 'soldier'); ac.root.traverse(o => { if (o.isMesh) o.castShadow = true; }); ac.root.visible = false; ac.free = true; scene.add(ac.root); actors.push(ac); }
   $('start').disabled = false; $('start').textContent = '进入路口';
   if (S.state === 'menu') { for (let i = 0; i < 10; i++) { const px = player.x, pz = player.z; player.x = -3; player.z = 92; spawnZombie('walk'); player.x = px; player.z = pz; } }
@@ -614,7 +615,7 @@ function ambient(dt, t) {
   for (const l of lampLights) if (l.userData.f) l.intensity = Math.random() < 0.15 ? 0 : 16;
   const fk = Math.random() < 0.12 ? 0.05 : 1; W.headsFl.material.emissiveIntensity = 3.5 * fk; W.poolFlMat.opacity = 0.22 * fk;
   W.signalMat.emissiveIntensity = (Math.floor(t * 1.1) % 2) ? 5 : 0.2;
-  W.hazMat.emissiveIntensity = (Math.floor(t * 1.6) % 2) ? 6 : 0;
+  carU.uBlink.value = Math.floor(t * 1.6) % 2;
   // fires
   W.fires.forEach((f, i) => {
     fireLights[i].intensity = 30 + Math.sin(t * 17 + i) * 8 + Math.random() * 14;
