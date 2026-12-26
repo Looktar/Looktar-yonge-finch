@@ -15,7 +15,7 @@ import { Particles, makeSky, Sfx, SUN } from './fx.js';
 import { loadZombieAssets, ZombieActor, zombiePose } from './zombie.js';
 import { isTouch, initTouch } from './touch.js';
 import { initSurf } from './surf.js';
-import { buildRifle, buildShotgun, buildPistol, flashTextures, makeFlash, casingGeo, mats } from './weapons.js';
+import { makeWeapon, loadWeapons, reloadTime, reloadEvents, flashTextures, makeFlash, casingGeo, casingMats } from './weapons.js';
 
 const $ = id => document.getElementById(id);
 const QUAL = { high: { pr: 1.5, bloom: true, shadow: 4096, aa: true, ao: 'full', lights: 6, refl: 0.6, vol: 14 }, mid: { pr: 1, bloom: true, shadow: 2048, aa: true, ao: 'half', lights: 4, refl: 0.45, vol: 10 }, low: { pr: 0.75, bloom: false, shadow: 0, aa: false, ao: false, lights: 2, refl: 0, vol: 0 } };
@@ -175,7 +175,7 @@ const vmCam = new THREE.PerspectiveCamera(56, innerWidth / innerHeight, 0.01, 10
 const vmRoot = new THREE.Group(); vmCam.add(vmRoot);
 const vmHemi = new THREE.HemisphereLight(0xaab6c8, 0x3a3029, 1.3); vmScene.add(vmHemi);
 const vmKey = new THREE.DirectionalLight(0xffb27a, 2.3); vmScene.add(vmKey);
-const vmRim = new THREE.DirectionalLight(0x9fb8ff, 2.1); vmRim.position.set(-1.5, 0.5, -1); vmScene.add(vmRim);
+const vmRim = new THREE.DirectionalLight(0xb9c6e6, 1.9); vmRim.position.set(-1.5, 0.5, -1); vmScene.add(vmRim);
 const vmMuzzle = new THREE.PointLight(0xffb060, 0, 2.5, 2); vmScene.add(vmMuzzle);
 
 // ---------- post ----------
@@ -224,9 +224,9 @@ addEventListener('resize', () => { camera.aspect = vmCam.aspect = innerWidth / i
 
 // ---------- weapons (viewmodels) ----------
 const WEAP = [
-  { name: '突击步枪', mag: 30, res: 150, rate: 0.088, dmg: 34, pel: 1, spread: 0.012, reload: 2.1, auto: true, kick: 0.012, snd: 0, vm: buildRifle(), cas: 0 },
-  { name: '霰弹枪', mag: 6, res: 30, rate: 0.85, dmg: 17, pel: 9, spread: 0.065, reload: 2.6, auto: false, kick: 0.05, snd: 1, vm: buildShotgun(), cas: 1 },
-  { name: '手枪', mag: 12, res: Infinity, rate: 0.17, dmg: 40, pel: 1, spread: 0.009, reload: 1.4, auto: false, kick: 0.025, snd: 2, vm: buildPistol(), cas: 2 },
+  { name: '突击步枪', mag: 30, res: 150, rate: 0.088, dmg: 34, pel: 1, spread: 0.012, reload: 2.1, auto: true, kick: 0.012, snd: 0, vm: makeWeapon('rifle'), cas: 0 },
+  { name: '霰弹枪', mag: 6, res: 30, rate: 0.85, dmg: 17, pel: 9, spread: 0.065, reload: 2.6, auto: false, kick: 0.05, snd: 1, vm: makeWeapon('shotgun'), cas: 1 },
+  { name: '手枪', mag: 12, res: Infinity, rate: 0.17, dmg: 40, pel: 1, spread: 0.009, reload: 1.4, auto: false, kick: 0.025, snd: 2, vm: makeWeapon('pistol'), cas: 2 },
 ];
 
 const FT = flashTextures();
@@ -234,7 +234,7 @@ for (const w of WEAP) { w.vm.visible = false; vmRoot.add(w.vm); w.flash = makeFl
 // tracers
 const tracers = []; for (let i = 0; i < 8; i++) { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(6), 3)); const l = new THREE.Line(g, new THREE.LineBasicMaterial({ color: 0xffd090, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false })); l.frustumCulled = false; scene.add(l); tracers.push({ l, t: 0 }); }
 // ejected casings
-const CASN = 48; const casMesh = [casingGeo(0), casingGeo(1), casingGeo(2)].map((g, k) => { const m = new THREE.InstancedMesh(g, k === 1 ? mats().shell : mats().brass, CASN); m.count = 0; m.frustumCulled = false; m.instanceMatrix.setUsage(THREE.DynamicDrawUsage); scene.add(m); return m; });
+const CASN = 48; const casMat = casingMats(); const casMesh = [casingGeo(0), casingGeo(1), casingGeo(2)].map((g, k) => { const m = new THREE.InstancedMesh(g, casMat[k === 1 ? 1 : 0], CASN); m.count = 0; m.frustumCulled = false; m.instanceMatrix.setUsage(THREE.DynamicDrawUsage); scene.add(m); return m; });
 const casings = [];
 // bullet holes: dark hole, torn rim and a soot fan, on walls and the ground (pooled instanced quads)
 const DECN = 120;
@@ -255,7 +255,7 @@ let ZA = null; const actors = [];
 const zombies = [];
 const TYPES = { walk: { hp: 100, sp: [1.0, 1.6], dmg: 12, sc: 1 }, run: { hp: 70, sp: [3.6, 4.4], dmg: 9, sc: 0.97 }, brute: { hp: 480, sp: [1.4, 1.7], dmg: 28, sc: 1.4 } };
 const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _e = new THREE.Euler(), _v = new THREE.Vector3(), _c = new THREE.Color();
-const assetsReady = loadZombieAssets(ev => { if (ev && ev.total) $('start').textContent = '加载角色 ' + Math.round(ev.loaded / ev.total * 100) + '%'; }).then(a => {
+const assetsReady = Promise.all([loadZombieAssets(ev => { if (ev && ev.total) $('start').textContent = '加载角色 ' + Math.round(ev.loaded / ev.total * 100) + '%'; }), loadWeapons(WEAP, '', TOUCH)]).then(([a]) => {
   ZA = a; for (let i = 0; i < ZMAX; i++) { const ac = new ZombieActor(a, 'soldier'); ac.root.traverse(o => { if (o.isMesh) o.castShadow = true; }); ac.root.visible = false; ac.free = true; scene.add(ac.root); actors.push(ac); }
   $('start').disabled = false; $('start').textContent = '进入路口';
   if (S.state === 'menu') { for (let i = 0; i < 10; i++) { const px = player.x, pz = player.z; player.x = -3; player.z = 92; spawnZombie('walk'); player.x = px; player.z = pz; } }
@@ -292,7 +292,7 @@ const sfx = new Sfx();
 const pickups = [];
 const pickGeo = new THREE.BoxGeometry(0.4, 0.28, 0.3); const pickMats = { ammo: new THREE.MeshStandardMaterial({ color: 0x1d3a1f, emissive: 0x3cff6a, emissiveIntensity: 0.9 }), med: new THREE.MeshStandardMaterial({ color: 0x3a1010, emissive: 0xff3a3a, emissiveIntensity: 1.2 }) };
 
-function setWeapon(i) { if (S.reloadT > 0) return; S.wi = i; S.swap = 0.25; WEAP.forEach((w, k) => w.vm.visible = k === i); hud(); }
+function setWeapon(i) { if (S.reloadT > 0) return; S.wi = i; WEAP[i].vm.userData.rig.draw(); WEAP.forEach((w, k) => w.vm.visible = k === i); hud(); }
 
 // ---------- input ----------
 addEventListener('keydown', e => {
@@ -343,16 +343,17 @@ function newGame() {
 }
 
 // ---------- weapons logic ----------
-function reload() { const w = WEAP[S.wi], a = S.ammo[S.wi]; if (S.reloadT > 0 || a.mag >= w.mag || a.res <= 0) return; S.reloadT = w.reload; S.revI = 0; if (!w.vm.userData.reload) sfx.reload(); }
+function reload() { const w = WEAP[S.wi], a = S.ammo[S.wi]; if (S.reloadT > 0 || a.mag >= w.mag || a.res <= 0) return; const R = w.vm.userData.rig.R; S.shells = R.shell ? Math.min(w.mag - a.mag, a.res) : 1; S.dry = a.mag === 0; S.reloadT = S.reloadD = reloadTime(R, w.reload, S.shells); S.revs = reloadEvents(R, S.shells); S.revI = 0; }
 const ray = new THREE.Vector3(), org = new THREE.Vector3();
 function fire() {
   const w = WEAP[S.wi], a = S.ammo[S.wi];
+  if (S.reloadT > 0 && w.pel > 1 && a.mag > 0) S.reloadT = 0; /* a shell in the tube is enough to shoot */
   if (S.reloadT > 0 || S.fireT > 0) return;
   if (a.mag <= 0) { sfx.click(); S.fireT = 0.25; reload(); return; }
   a.mag--; S.fireT = w.rate; feel.fire(player, w.kick, Math.min(3, w.kick / 0.012), S.ads || 0); S.flashT = 0.05; sfx.shot(w.snd);
   camera.getWorldPosition(org); let killedAny = false;
   vmCam.updateMatrixWorld(true); const muzzleW = camera.localToWorld(w.vm.localToWorld(w.vm.userData.muzzle.clone()));
-  ejectCasing(w); w.flash.visible = true; w.flash.rotation.z = Math.random() * 6; w.flash.scale.setScalar(0.8 + Math.random() * 0.5); S.fireAnim = 1;
+  ejectCasing(w); w.flash.visible = true; w.flash.rotation.z = Math.random() * 6; w.flash.scale.setScalar(0.8 + Math.random() * 0.5); w.vm.userData.rig.fire(a.mag === 0);
   for (let p = 0; p < w.pel; p++) {
     ray.set(0, 0, -1); const sp = w.spread * (keys.ShiftLeft ? 1.6 : 1) * (Math.hypot(player.vx, player.vz) > 0.5 ? 1.5 : 1) * (1 - 0.75 * (S.ads || 0) * (w.pel > 1 ? 0.4 : 1));
     ray.x += (Math.random() - 0.5) * sp * 2; ray.y += (Math.random() - 0.5) * sp * 2; ray.normalize().applyQuaternion(camera.quaternion);
@@ -485,24 +486,9 @@ function drawMinimap() {
 // ---------- main loop ----------
 let last = performance.now(), lampT = 0, locT = 0, sirenT = 14, stepT = 0;
 const fwd = new THREE.Vector3(), tmp = { x: 0, z: 0 };
-// keyframed reloads (weapons.js userData.reload): smootherstep between keys, slerped hand rotation
-const _rq = new THREE.Quaternion(), _rq2 = new THREE.Quaternion(), _re = new THREE.Euler(), _rv = new THREE.Vector3(), _rv2 = new THREE.Vector3();
-const smoother = t => t * t * t * (t * (t * 6 - 15) + 10);
-function reloadPose(RA, ud, t) {
-  const lh = RA.lh; if (!RA.home) RA.home = { p: lh.position.clone(), q: lh.quaternion.clone() };
-  const K = RA.keys; let i = 1; while (i < K.length - 1 && t > K[i][0]) i++;
-  const a = K[i - 1], b = K[i], u = smoother(Math.min(1, Math.max(0, (t - a[0]) / Math.max(1e-4, b[0] - a[0]))));
-  const pa = a[1] ? _rv.set(...a[1]) : _rv.copy(RA.home.p), qa = a[1] ? _rq.setFromEuler(_re.set(...a[2])) : _rq.copy(RA.home.q);
-  const pb = b[1] ? _rv2.set(...b[1]) : _rv2.copy(RA.home.p), qb = b[1] ? _rq2.setFromEuler(_re.set(...b[2])) : _rq2.copy(RA.home.q);
-  lh.position.copy(pa).lerp(pb, u); lh.quaternion.copy(qa).slerp(qb, u);
-  if (ud.mag) {
-    const mh = RA.magHand, hid = RA.magHide && t > RA.magHide[0] && t < RA.magHide[1]; ud.mag.visible = !hid;
-    if (mh && t > mh[0] && t < mh[1]) ud.mag.position.set(lh.position.x - mh[2][0], lh.position.y - mh[2][1], lh.position.z - mh[2][2]); else ud.mag.position.set(0, 0, 0);
-  }
-  const win = (w, x) => w && x > w[0] && x < w[1] ? Math.sin((x - w[0]) / (w[1] - w[0]) * Math.PI) : 0;
-  if (t > 0 && RA.ev) while ((S.revI || 0) < RA.ev.length && t >= RA.ev[S.revI][0]) { const n = RA.ev[S.revI][1]; if (sfx[n]) sfx[n](); S.revI = (S.revI || 0) + 1; }
-  const G = RA.gun, e = t <= 0 ? 0 : smoother(Math.min(1, Math.max(0, (t - G.t0) / 0.12))) * (1 - smoother(Math.min(1, Math.max(0, (t - (G.t1 - 0.12)) / 0.12))));
-  return { dx: G.dx * e, dy: G.dy * e, pitch: G.pitch * e, roll: G.roll * e, yaw: (G.yaw || 0) * e, pump: win(RA.pump, t), slide: win(RA.slide, t) * 2 };
+/* foley of a reload; a shotgun gains one round with every shell pushed in, so it can be cut short by firing */
+function reloadSounds(p) {
+  while (S.revI < S.revs.length && p >= S.revs[S.revI][0]) { const n = S.revs[S.revI++][1]; if (sfx[n]) sfx[n](); if (n === 'shell') { const a = S.ammo[S.wi]; a.mag++; if (a.res !== Infinity) a.res--; hud(); } }
 }
 function update(dt) {
   if (S.hitStop > 0) { S.hitStop -= dt; dt *= 0.15; } // a few frames of hit-stop on kills
@@ -534,26 +520,21 @@ function update(dt) {
   // --- weapon ---
   const w = WEAP[S.wi], a = S.ammo[S.wi];
   S.fireT -= dt;
-  if (S.reloadT > 0) { S.reloadT -= dt; if (S.reloadT <= 0) { const need = w.mag - a.mag; const got = Math.min(need, a.res); a.mag += got; if (a.res !== Infinity) a.res -= got; hud(); } }
+  if (S.reloadT > 0) { S.reloadT -= dt; reloadSounds(1 - S.reloadT / S.reloadD); if (S.reloadT <= 0) { const need = w.mag - a.mag; const got = Math.min(need, a.res); a.mag += got; if (a.res !== Infinity) a.res -= got; hud(); } }
   if (mouseDown && (w.auto || !S.fired)) { fire(); S.fired = true; } if (!mouseDown) S.fired = false;
-  const ud = w.vm.userData; const rp = S.reloadT > 0 ? Math.min(1, (w.reload - S.reloadT) / w.reload) : 0; const RA = ud.reload; const rl = S.reloadT > 0 && !RA ? Math.sin(rp * Math.PI) : 0;
-  const rk = RA ? reloadPose(RA, ud, S.reloadT > 0 ? rp : 0) : null; /* keyframed reload: left hand, magazine, pump / slide, gun tilt, foley */
+  const ud = w.vm.userData; ud.rig.update(dt, S.reloadT > 0 ? 1 - S.reloadT / S.reloadD : -1, S.shells, S.reloadT > 0 ? S.dry : a.mag === 0);
   const wantAds = S.adsHeld && S.reloadT <= 0 && !(sprint && moving > 5) ? 1 : 0; S.ads = (S.ads || 0) + (wantAds - (S.ads || 0)) * Math.min(1, dt * 12); const ads = S.ads;
-  S.swap = Math.max(0, (S.swap || 0) - dt); S.fireAnim = Math.max(0, (S.fireAnim || 0) - dt * 14);
   const bobK = Math.min(1, moving / 4) * (1 - ads * 0.85); const sprintK = sprint && moving > 5 ? 1 : 0;
   const vk = Math.tan(28 * Math.PI / 180) / Math.tan(33 * Math.PI / 180); const hx = ud.hip.x * vk, hy = ud.hip.y * vk, hz = ud.hip.z, ax = -ud.sight.x, ay = -ud.sight.y, az = ud.adsZ - ud.sight.z; const vo = feel.vm();
-  w.vm.position.set(hx + (ax - hx) * ads + Math.sin(player.bob) * 0.012 * bobK + sprintK * 0.03, hy + (ay - hy) * ads - Math.abs(Math.cos(player.bob)) * 0.01 * bobK - rl * 0.08 - S.swap * 0.6 - sprintK * 0.03, hz + (az - hz) * ads + vo.z * (1 - ads * 0.5)); w.vm.position.x += vo.x * (1 - ads * 0.6); w.vm.position.y += vo.y * (1 - ads * 0.6);
+  w.vm.position.set(hx + (ax - hx) * ads + Math.sin(player.bob) * 0.012 * bobK + sprintK * 0.03, hy + (ay - hy) * ads - Math.abs(Math.cos(player.bob)) * 0.01 * bobK - sprintK * 0.03, hz + (az - hz) * ads + vo.z * (1 - ads * 0.5)); w.vm.position.x += vo.x * (1 - ads * 0.6); w.vm.position.y += vo.y * (1 - ads * 0.6);
   // the barrel converges on the crosshair: aim the bore line from the muzzle's place on screen at a point 18 m down
   // the view axis (a hip yaw that only showed off the gun's side sent the barrel well left of the crosshair)
   /* converge just past the muzzle, as measured on Saltline's carbine (sight and muzzle positions in its screenshots):
      ~7 deg inward and a slight lift, so the muzzle ends just right of and below the crosshair and the gun shows its side */
   const convD = (-hz - ud.muzzle.z) * 1.28;
   const convYaw = Math.atan2(hx, convD), convPitch = Math.atan2(-(hy + ud.muzzle.y), convD * 1.4);
-  w.vm.rotation.set(vo.rx * (1 - ads * 0.6) + rl * 0.5 - sprintK * 0.35 + (1 - ads) * convPitch, (1 - ads) * convYaw + sprintK * 0.55 + vo.ry * (1 - ads * 0.6), (1 - ads) * (ud.hipRoll || 0) + rl * 0.6 + sprintK * 0.25 + vo.rz * (1 - ads * 0.5));
-  if (rk) { w.vm.position.x += rk.dx; w.vm.position.y += rk.dy; w.vm.rotation.x += rk.pitch; w.vm.rotation.y += rk.yaw; w.vm.rotation.z += rk.roll; }
-  if (ud.mag && !RA) { ud.mag.position.y = -Math.max(0, Math.sin(rp * Math.PI * 1.0)) * 0.22 * (rp > 0.2 && rp < 0.85 ? 1 : Math.max(0, Math.sin(rp * Math.PI))); }
-  if (ud.pump) { const pa = S.fireT > 0 && w.cas === 1 ? Math.sin(Math.max(0, Math.min(1, (w.rate - S.fireT) / 0.45)) * Math.PI) : 0; ud.pump.position.z = Math.max(pa, rk ? rk.pump : 0) * 0.08; }
-  if (ud.slide) ud.slide.position.z = Math.max(S.fireAnim, rk ? rk.slide : 0) * 0.025;
+  w.vm.rotation.set(vo.rx * (1 - ads * 0.6) - sprintK * 0.35 + (1 - ads) * convPitch, (1 - ads) * convYaw + sprintK * 0.55 + vo.ry * (1 - ads * 0.6), (1 - ads) * (ud.hipRoll || 0) + sprintK * 0.25 + vo.rz * (1 - ads * 0.5));
+  const lf = ud.rig.lift(S.reloadT > 0 ? 1 - S.reloadT / S.reloadD : -1); w.vm.position.x += lf[0]; w.vm.position.y += lf[1]; w.vm.position.z += lf[2]; w.vm.rotation.x += lf[3]; w.vm.rotation.y += lf[4]; w.vm.rotation.z += lf[5];
   const fovT = 72 + (ud.fov - 72) * ads + sprintK * FEEL.sprintFov * (1 - ads); if (Math.abs(camera.fov - fovT) > 0.01) { camera.fov += (fovT - camera.fov) * Math.min(1, dt * 10); camera.updateProjectionMatrix(); vmCam.fov = 56 + (ud.fov - 56) * ads; vmCam.updateProjectionMatrix(); }
   $('xh').style.opacity = 1 - ads;
   w.flash.visible = S.flashT > 0; muzzleLight.intensity = S.flashT > 0 ? 40 : 0; vmMuzzle.intensity = S.flashT > 0 ? 3 : 0; if (S.flashT > 0) { muzzleLight.position.copy(ud.muzzle).applyMatrix4(w.vm.matrix); vmMuzzle.position.copy(muzzleLight.position); } S.flashT -= dt;
@@ -758,4 +739,4 @@ if (HS === 'debug' || HS === 'diag' || QS.has('debug')) {
   window.__diag = diag;
   if (HS === 'diag') setTimeout(runD, 4000);
 }
-window.__yf = { Raycaster: THREE.Raycaster, spawnZombie, input: touchApi, S, player, zombies, camera, W, fire, update, renderer, scene, sun, bloom, composer, placeSun, tick: () => frameNo++, mirror, WET, finalPass, LOOK, vmScene, vmCam, vmRoot };
+window.__yf = { Raycaster: THREE.Raycaster, WEAP, setWeapon, reload, spawnZombie, input: touchApi, S, player, zombies, camera, W, fire, update, renderer, scene, sun, bloom, composer, placeSun, tick: () => frameNo++, mirror, WET, finalPass, LOOK, vmScene, vmCam, vmRoot };

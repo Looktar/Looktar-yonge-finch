@@ -50,7 +50,7 @@ if (args.includes('--stats')) { // what the scene costs, without drawing it
 if (flag('eval')) await p.evaluate(args.find(a => a.startsWith('--eval=')).slice(7)); // try a change without rebuilding, e.g. --eval="__yf.scene.environmentIntensity=.8"
 for (const n of names) {
   const res = await p.evaluate(v => {
-    window.__hold = true; const Y = window.__yf; Y.S.swap = 0;
+    window.__hold = true; const Y = window.__yf;
     Object.assign(Y.player, { x: v.x, z: v.z, yaw: v.yaw, pitch: v.pitch });
     for (let k = 0; k < 40; k++) Y.update(0.03); Object.assign(Y.player, { x: v.x, z: v.z, yaw: v.yaw, pitch: v.pitch }); Y.update(0.001);
     if (Y.placeSun) Y.placeSun(v.x, v.z); Y.vmRoot.visible = true; for (const q of Y.composer.passes) if (q.scene === Y.vmScene) q.enabled = true; /* normally done by the loop */
