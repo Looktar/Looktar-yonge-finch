@@ -480,6 +480,7 @@ export function buildCity(roads, col, small = false) {
   const white = new THREE.Color(1, 1, 1);
   const balcSlab = [], balcRail = [], awnings = [], signs = [], shopFronts = [];
   const fronts = ['pri', 'sec', 'ter'];
+  const part = (e, at) => { if (!at) return e; const P = x => [e.q[0] - e.tx * x, e.q[1] - e.tz * x], x1 = Math.min(at[1], e.L); return { ...e, q: P(at[0]), a: P(x1), L: x1 - at[0], u0: e.u0 + e.L - x1 }; }; // one shop's share of a wall, x from the viewer's left
   const usedSign = new Set(), corner = new Map(); // corner: frontages modelled one by one (shops.js)
 
   for (const b of list) {
@@ -504,7 +505,7 @@ export function buildCity(roads, col, small = false) {
       const lim = b.st === ST.RET ? 30 : (nr.road.t === 'pri' ? 24 : 16);
       if (facing > 0.55 && gap < lim) e.front = true;
     }
-    const own = frontsOf(+b.id); if (own.length) { for (const e of edges) if (e) e.front = false; for (const f of own) { const e = edges[f.edge]; e.own = true; e.H = H; e.b = b; e.seed = seed; corner.set(f, e); } b.noSigns = true; usedSign.add(b); }
+    const own = frontsOf(+b.id); if (own.length) { for (const e of edges) if (e) e.front = false; for (const f of own) { const e = edges[f.edge]; e.own = true; e.bare ||= !!f.at || f.h > H + 0.15; e.H = H; e.b = b; e.seed = seed; corner.set(f, part(e, f.at)); } b.noSigns = true; usedSign.add(b); }
     const wallTop = (x, z) => {
       if (!b.crown) return H;
       const th = b.crown.dir * Math.PI / 180, dx = Math.sin(th), dz = -Math.cos(th);
@@ -596,7 +597,7 @@ export function buildCity(roads, col, small = false) {
       if (H > 3.5 && b.st !== ST.TRN) {
         const ph = H > 20 ? 1.1 : 0.7; const pc = b.wall.clone().multiplyScalar(0.9); const pinf = [seed, ST.PAR, 0, 1];
         for (const e of edges) {
-          if (!e) continue;
+          if (!e || e.bare) continue; // shopfronts bring their own top edge
           gb.face([[e.a[0], H, e.a[1], e.u0, H], [e.q[0], H, e.q[1], e.u0 + e.L, H], [e.q[0], H + ph, e.q[1], e.u0 + e.L, H + ph], [e.a[0], H + ph, e.a[1], e.u0, H + ph]], [e.nx, 0, e.nz], pinf, pc, white);
           const ia = [e.a[0] - e.nx * 0.3, e.a[1] - e.nz * 0.3], iq = [e.q[0] - e.nx * 0.3, e.q[1] - e.nz * 0.3];
           gb.face([[e.a[0], H + ph, e.a[1], 0, 0], [e.q[0], H + ph, e.q[1], 0, 0], [iq[0], H + ph, iq[1], 0, 0], [ia[0], H + ph, ia[1], 0, 0]], [0, 1, 0], pinf, pc, white);

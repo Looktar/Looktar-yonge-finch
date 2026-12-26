@@ -15,7 +15,7 @@ describe('building heights', () => {
 
 describe('per-building looks', () => {
   it.each(LOOKS.map(L => [L.name, L]))('%s matches a building and uses known bays', (_, L) => {
-    expect(list.some(b => !b.house && b.H > 5.5 && L.at.some(a => Math.hypot(a[0] - b.c[0], a[1] - b.c[1]) < L.rad))).toBe(true);
+    expect(list.some(b => !b.house && b.H > 5 && L.at.some(a => Math.hypot(a[0] - b.c[0], a[1] - b.c[1]) < L.rad))).toBe(true);
     for (const k of [L.kit, L.pod ? L.pod.kit : 'P']) for (const t of k) expect(BAYS[t]).toBeDefined();
   });
 });

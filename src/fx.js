@@ -92,6 +92,31 @@ export function makeSky(gain = 1) {
   return new THREE.Mesh(new THREE.SphereGeometry(450, 48, 24), m);
 }
 
+// ---------- photographed dusk sky (tools/build_sky.py: Poly Haven "Belfast Sunset", CC0) ----------
+// makeSky() above is drawn at once and stays as the fallback; when tex/sky.webp has loaded, the dome and the environment
+// map switch to this. The sun itself is drawn here, where the light comes from. gain: brightness, sat: colour strength
+export const SKY = { max: 2.5, gamma: 2.2, low: -3 };
+export function photoSky(tex, gain = 1, sat = 1) {
+  return new THREE.ShaderMaterial({
+    side: THREE.BackSide, depthWrite: false, fog: false, uniforms: { uSky: { value: tex }, uSun: { value: SUN.clone() }, uGain: { value: gain }, uSat: { value: sat } },
+    vertexShader: 'varying vec3 vD; void main(){ vD = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+    fragmentShader: `varying vec3 vD; uniform sampler2D uSky; uniform vec3 uSun; uniform float uGain, uSat;
+      float fin(float x){ return ((floatBitsToUint(x) & 0x7f800000u) == 0x7f800000u) ? 0.0 : clamp(x, 0.0, 60.0); }
+      void main(){
+        vec3 d = normalize(vD); float s = clamp(dot(d, uSun), 0.0, 1.0), el = asin(clamp(d.y, -1.0, 1.0)) * 57.29578;
+        /* the last column wraps to the first and there are no mip levels, so the seam at north does not show */
+        vec3 v = texture2D(uSky, vec2(atan(d.x, -d.z) * 0.15915494, (max(el, ${SKY.low.toFixed(1)} + 0.1) - (${SKY.low.toFixed(1)})) / ${(90 - SKY.low).toFixed(1)})).rgb;
+        v = max(v + (fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) - 0.5) / 255.0, 0.0); /* dither: 8 bits over a smooth gradient */
+        vec3 c = pow(v, vec3(${SKY.gamma.toFixed(1)})) * ${SKY.max.toFixed(1)}; float l = dot(c, vec3(0.3, 0.59, 0.11)); c = max(mix(vec3(l), c, uSat), 0.0) * uGain;
+        c += vec3(1.0, 0.5, 0.2) * pow(s, 24.0) * 0.35 * uGain + vec3(1.0, 0.66, 0.34) * pow(s, 400.0) * 1.6;
+        c += vec3(14.0, 8.6, 4.4) * smoothstep(0.99955, 0.9998, s);
+        if (el < 0.0) c = mix(c, vec3(0.16, 0.14, 0.15), smoothstep(0.0, -10.0, el));
+        gl_FragColor = vec4(fin(c.r), fin(c.g), fin(c.b), 1.0);
+      }`,
+  });
+}
+export const loadSky = () => new Promise(res => new THREE.TextureLoader().load('tex/sky.webp', t => { t.colorSpace = THREE.NoColorSpace; t.wrapS = THREE.RepeatWrapping; t.generateMipmaps = false; t.minFilter = t.magFilter = THREE.LinearFilter; res(t); }, undefined, () => res(null)));
+
 // ---------- audio (all synthesized) ----------
 export class Sfx {
   constructor() { this.ok = false; }

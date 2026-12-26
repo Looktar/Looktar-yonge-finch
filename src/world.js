@@ -5,9 +5,9 @@ import { R } from './data_r.js';
 import { A, N } from './data_a.js';
 import { X } from './data_x.js';
 import { buildCity } from './buildings.js';
-import { buildTrees, mergeTrees, lidarTrees } from './trees.js';
+import { buildTrees, mergeTrees, lidarTrees, noTrees } from './trees.js';
 import { SUN } from './fx.js';
-import { groundMaterial, ribbonMaterial, wornMaterial, WEAR } from './pbr.js';
+import { WET, groundMaterial, ribbonMaterial, wornMaterial, WEAR } from './pbr.js';
 import { CARS, pickKind, buildCars } from './cars.js';
 import { buildGasStation } from './gas.js';
 import { placeClutter } from './clutter.js';
@@ -324,6 +324,14 @@ function wearMap(roads, bl, small) {
   WEAR.uTrk.value = t; WEAR.uTrkO.value.set(cx - H, cz - H, 2 * H);
 }
 
+// heights around the crossing for the reflections in puddles on phones (pbr.js cityRefl); same square as the wear map
+function cityMap(bl, trees) {
+  const S = 512, [x0, z0, w] = WEAR.uTrkO.value.toArray(), k = S / w, c = document.createElement('canvas'); c.width = c.height = S; const g = c.getContext('2d'), v = h => Math.round(Math.min(1, h / 170) * 255); g.fillStyle = '#000'; g.fillRect(0, 0, S, S);
+  const L = [...bl.map(b => ({ h: b.H, p: b.p, c: 70 + (b.id * 37) % 110 })), ...trees.map(t => ({ h: t.H, t }))].sort((a, b) => a.h - b.h);
+  for (const o of L) { g.fillStyle = `rgb(${v(o.h)},${o.t ? 0 : o.c},${o.t ? 255 : 0})`; g.beginPath(); if (o.t) g.arc((o.t.x - x0) * k, (o.t.z - z0) * k, Math.max(1, (o.t.r || o.h * 0.25) * k), 0, 7); else o.p.forEach((q, i) => g[i ? 'lineTo' : 'moveTo']((q[0] - x0) * k, (q[1] - z0) * k)); g.fill(); }
+  const t = new THREE.CanvasTexture(c); t.flipY = false; t.generateMipmaps = false; t.minFilter = t.magFilter = THREE.NearestFilter; t.colorSpace = THREE.NoColorSpace; WET.uCity.value = t;
+}
+
 function buildGround(tex, roadMat, mask) {
   const grp = new THREE.Group();
   const gmat = groundMaterial(mask);
@@ -541,7 +549,8 @@ export function buildWorld(scene, tex, quality) {
   const cityT = [], inPlay = t => Math.hypot(t.x - PLAY_C[0], t.z - PLAY_C[1]) < PLAY_R + 80;
   for (const t of cityTrees(col, onRoad, r)) if (!onRoad(t[0], t[1])) cityT.push({ x: t[0], z: t[1], H: 4 + Math.min(12, t[2] / 4), ev: !!t[3] });
   for (const f of N.split('\n').map(l => l.split('|')).filter(f => f[0] === 'tree')) { const x = +f[1] / 2, z = +f[2] / 2; if (!cityT.some(t => (t.x - x) ** 2 + (t.z - z) ** 2 < 4)) cityT.push({ x, z, H: 8, ev: false }); }
-  const trees = mergeTrees(cityT, lidarTrees()).filter(t => !onRoad(t.x, t.z) && !col.isBlocked(t.x, t.z));
+  const trees = mergeTrees(cityT, lidarTrees()).filter(t => !noTrees(t.x, t.z) && !onRoad(t.x, t.z) && !col.isBlocked(t.x, t.z));
+  cityMap(bl, trees);
   const wood = buildTrees(scene, trees, city.hedges.filter(h => !onRoad(h[0], h[1]) && !col.isBlocked(h[0], h[1])), SUN, quality.tree || 48);
   for (const t of trees) if (inPlay(t)) col.addPoly([[t.x - 0.25, t.z - 0.25], [t.x + 0.25, t.z - 0.25], [t.x + 0.25, t.z + 0.25], [t.x - 0.25, t.z + 0.25]], false);
 
