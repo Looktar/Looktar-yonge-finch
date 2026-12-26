@@ -9,7 +9,7 @@ import { N8AOPass } from 'n8ao';
 import { Reflector } from 'three/examples/jsm/objects/Reflector.js';
 import { WET } from './pbr.js';
 import { makeFinalPass, LOOK } from './post.js';
-import { Feel, TUNE as FEEL } from './feel.js';
+import { Feel, Stamina, TUNE as FEEL } from './feel.js';
 import { buildWorld, makeTextures, EXT, CELL, GN, PLAY_C, PLAY_R, START, rng } from './world.js';
 import { Particles, makeSky, photoSky, loadSky, Sfx, SUN } from './fx.js';
 import { carU } from './cars.js';
@@ -316,7 +316,8 @@ const S = {
   wi: 0, ammo: WEAP.map(w => ({ mag: w.mag, res: w.res })), fireT: 0, reloadT: 0, kick: 0, flashT: 0, dmgT: 0, flashOn: false, best: 0,
 };
 try { S.best = +localStorage.getItem('yf_best') || 0; } catch (e) { }
-const player = { x: START[0], z: START[1], vx: 0, vz: 0, y: 1.7, vy: 0, yaw: 0.22, pitch: 0.02, bob: 0 };
+let run = new Stamina(); const groundAt = (x, z) => (W.height ? W.height(x, z) : 0);
+const player = { gy: 0, x: START[0], z: START[1], vx: 0, vz: 0, y: 1.7, vy: 0, yaw: 0.22, pitch: 0.02, bob: 0 };
 const feel = new Feel();
 const keys = {}; let mouseDown = false, locked = false, dragLook = false;
 const sfx = new Sfx();
@@ -368,7 +369,7 @@ $('again').onclick = () => { $('over').style.display = 'none'; $('hud').style.di
 
 function newGame() {
   for (const z of zombies) freeActor(z); zombies.length = 0; for (const p of pickups) scene.remove(p.m); pickups.length = 0;
-  Object.assign(S, { state: 'play', hp: 100, stamina: 1, kills: 0, heads: 0, score: 0, wave: 0, toSpawn: 0, waveT: 0, intermission: 5, time: 0, fireT: 0, reloadT: 0, ammo: WEAP.map(w => ({ mag: w.mag, res: w.res })) });
+  run = new Stamina(); Object.assign(S, { state: 'play', hp: 100, stamina: 1, kills: 0, heads: 0, score: 0, wave: 0, toSpawn: 0, waveT: 0, intermission: 5, time: 0, fireT: 0, reloadT: 0, ammo: WEAP.map(w => ({ mag: w.mag, res: w.res })) });
   Object.assign(player, { x: START[0], z: START[1], vx: 0, vz: 0, y: 1.7, vy: 0, yaw: 0.22, pitch: 0.02 });
   setWeapon(0); banner('央街 × 芬治大道', '守住路口。第一波即将到来'); hud(); last = performance.now();
 }
@@ -390,12 +391,12 @@ function fire() {
     ray.x += (Math.random() - 0.5) * sp * 2; ray.y += (Math.random() - 0.5) * sp * 2; ray.normalize().applyQuaternion(camera.quaternion);
     if (TOUCH) { // light aim assist for thumbs: bend toward the closest target inside a small cone
       let bestA = 0.09, tgt = null;
-      for (const z of zombies) { if (z.dead >= 0) continue; for (const [px, py, pz, k] of [[z.hx, z.hy, z.hz, 0.6], [z.x, 1.15 * z.sc, z.z, 1]]) { _v.set(px - org.x, py - org.y, pz - org.z); const d = _v.length(); if (d > 60) continue; const a = Math.acos(Math.min(1, _v.dot(ray) / d)) * k; if (a < bestA) { bestA = a; tgt = _v.clone().normalize(); } } }
+      for (const z of zombies) { if (z.dead >= 0) continue; for (const [px, py, pz, k] of [[z.hx, z.hy, z.hz, 0.6], [z.x, 1.15 * z.sc + (z.gy || 0), z.z, 1]]) { _v.set(px - org.x, py - org.y, pz - org.z); const d = _v.length(); if (d > 60) continue; const a = Math.acos(Math.min(1, _v.dot(ray) / d)) * k; if (a < bestA) { bestA = a; tgt = _v.clone().normalize(); } } }
       if (tgt) ray.lerp(tgt, 0.75).normalize();
     }
     const hl = Math.hypot(ray.x, ray.z); let maxT = 220;
-    if (hl > 1e-4) maxT = Math.min(maxT, col.ray(org.x, org.z, ray.x, ray.z, 220 * hl) / hl);
-    if (ray.y < -1e-4) maxT = Math.min(maxT, -org.y / ray.y);
+    if (hl > 1e-4) maxT = Math.min(maxT, col.ray(org.x, org.z, ray.x, ray.z, 220 * hl, org.y, ray.y / hl) / hl);
+    if (ray.y < -1e-4) maxT = Math.min(maxT, -org.y / ray.y); if (W.groundHit) maxT = W.groundHit(org, ray, maxT);
     let best = null, bt = maxT, head = false;
     for (const z of zombies) {
       if (z.dead >= 0) continue; const dx = z.x - org.x, dz = z.z - org.z; if (dx * dx + dz * dz > bt * bt + 4) continue;
@@ -404,7 +405,7 @@ function fire() {
       if (tb > 0) { const d2 = hx * hx + hy * hy + hz * hz - tb * tb; if (d2 < r * r) { const t = tb - Math.sqrt(r * r - d2); if (t < bt) { bt = t; best = z; head = true; } } }
       // body cylinder
       const rr = 0.3 * z.sc; const A2 = ray.x * ray.x + ray.z * ray.z; const Bq = -2 * (dx * ray.x + dz * ray.z); const C = dx * dx + dz * dz - rr * rr; const disc = Bq * Bq - 4 * A2 * C;
-      if (disc > 0 && A2 > 1e-6) { const t = (-Bq - Math.sqrt(disc)) / (2 * A2); const y = org.y + ray.y * t; if (t > 0 && t < bt && y > 0 && y < 1.5 * z.sc) { bt = t; best = z; head = false; } }
+      if (disc > 0 && A2 > 1e-6) { const t = (-Bq - Math.sqrt(disc)) / (2 * A2); const y = org.y + ray.y * t - (z.gy || 0); if (t > 0 && t < bt && y > 0 && y < 1.5 * z.sc) { bt = t; best = z; head = false; } }
     }
     const hx = org.x + ray.x * bt, hy = org.y + ray.y * bt, hz = org.z + ray.z * bt;
     if (best) {
@@ -414,7 +415,7 @@ function fire() {
       hitMark(head);
       if (best.hp <= 0) { killZombie(best, head); killedAny = true; } else if (head) sfx.head(); else sfx.hit();
     } else if (bt < 219) {
-      { const ground = hy < 0.08; const nrm = ground ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(-ray.x, 0, -ray.z).normalize(); decals.add(new THREE.Vector3(hx, ground ? 0.045 : hy, hz).addScaledVector(nrm, 0.012), nrm, w.pel > 1 ? 0.6 : 1); }
+      { const ground = hy < 0.08 + groundAt(hx, hz); const nrm = ground ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(-ray.x, 0, -ray.z).normalize(); decals.add(new THREE.Vector3(hx, ground ? Math.max(0.045, hy) : hy, hz).addScaledVector(nrm, 0.012), nrm, w.pel > 1 ? 0.6 : 1); }
       for (let k = 0; k < 6; k++) pAdd.emit(hx, hy, hz, (Math.random() - 0.5) * 4 - ray.x * 2, Math.random() * 3, (Math.random() - 0.5) * 4 - ray.z * 2, 0.25 + Math.random() * 0.2, 0.03, 1, 0.75, 0.4, 1, 12, 1);
       for (let k = 0; k < 3; k++) pNorm.emit(hx, hy, hz, (Math.random() - 0.5), Math.random() * 0.8, (Math.random() - 0.5), 0.8, 0.12, 0.35, 0.35, 0.35, 0.35, -0.3, 1, 0.5);
     }
@@ -526,13 +527,11 @@ function update(dt) {
   S.time += dt;
   S.lodT = (S.lodT || 0) - dt; if (S.lodT <= 0 && W.updateLOD) { S.lodT = 0.5; W.updateLOD(player.x, player.z, TOUCH ? 40 : 130); CULL.dirty = true; } /* cars and facades near the player get their detailed meshes */
   // --- player movement ---
-  const sprint = (keys.ShiftLeft || keys.ShiftRight || (TC && TC.move.sprint)) && S.stamina > 0.05;
   let mx = 0, mz = 0; if (keys.KeyW || keys.ArrowUp) mz -= 1; if (keys.KeyS || keys.ArrowDown) mz += 1; if (keys.KeyA) mx -= 1; if (keys.KeyD) mx += 1;
   if (keys.ArrowLeft || keys.KeyQ) player.yaw += 2.2 * dt; if (keys.ArrowRight || keys.KeyE) player.yaw -= 2.2 * dt;
-  if (TC) { mx += TC.move.x; mz += TC.move.y; } let ml = Math.hypot(mx, mz); const analog = Math.min(1, ml); const spd = (sprint && mz < 0 ? 7.6 : 4.3) * (TC ? Math.max(0.35, analog) : 1);
+  if (TC) { mx += TC.move.x; mz += TC.move.y; } let ml = Math.hypot(mx, mz); const analog = Math.min(1, ml); const sprint = run.update(dt, !!(keys.ShiftLeft || keys.ShiftRight || (TC && TC.move.sprint)) && mz < 0); S.stamina = run.v; const spd = (sprint ? 7.6 : 4.3) * (TC ? Math.max(0.35, analog) : 1);
   let tx = 0, tz = 0; if (ml > 0) { mx /= ml; mz /= ml; const c = Math.cos(player.yaw), s = Math.sin(player.yaw); tx = (mx * c + mz * s) * spd; tz = (-mx * s + mz * c) * spd; }
   const acc = 1 - Math.exp(-dt * 12); player.vx += (tx - player.vx) * acc; player.vz += (tz - player.vz) * acc;
-  S.stamina = Math.max(0, Math.min(1, S.stamina + (sprint && ml > 0 ? -0.22 : 0.15) * dt));
   const p = { x: player.x + player.vx * dt, z: player.z + player.vz * dt };
   col.resolve(p, 0.42);
   const dc = Math.hypot(p.x - PLAY_C[0], p.z - PLAY_C[1]); if (dc > PLAY_R) { p.x = PLAY_C[0] + (p.x - PLAY_C[0]) / dc * PLAY_R; p.z = PLAY_C[1] + (p.z - PLAY_C[1]) / dc * PLAY_R; }
@@ -544,7 +543,8 @@ function update(dt) {
   const moving = Math.hypot(player.vx, player.vz); player.bob += moving * dt * 1.9;
   stepT -= moving * dt; if (stepT < 0 && player.y <= 1.71) { stepT = 1.6; sfx.step(); }
   // --- camera ---
-  camera.position.set(player.x, player.y + Math.sin(player.bob * 2) * 0.04 * Math.min(1, moving / 4), player.z);
+  player.gy += (groundAt(player.x, player.z) - player.gy) * (1 - Math.exp(-dt * 10)); // kerbs and the park's lawn
+  camera.position.set(player.x, player.y + player.gy + Math.sin(player.bob * 2) * 0.04 * Math.min(1, moving / 4), player.z);
   const strafe = player.vx * Math.cos(player.yaw) - player.vz * Math.sin(player.yaw);
   const fo = feel.update(dt, strafe);
   camera.rotation.set(player.pitch + fo.pitch, player.yaw + fo.yaw, fo.roll + strafe * -0.0025);
@@ -555,7 +555,7 @@ function update(dt) {
   if (mouseDown && (w.auto || !S.fired)) { fire(); S.fired = true; } if (!mouseDown) S.fired = false;
   const ud = w.vm.userData; ud.rig.update(dt, S.reloadT > 0 ? 1 - S.reloadT / S.reloadD : -1, S.shells, S.reloadT > 0 ? S.dry : a.mag === 0);
   const wantAds = S.adsHeld && S.reloadT <= 0 && !(sprint && moving > 5) ? 1 : 0; S.ads = (S.ads || 0) + (wantAds - (S.ads || 0)) * Math.min(1, dt * 12); const ads = S.ads;
-  const bobK = Math.min(1, moving / 4) * (1 - ads * 0.85); const sprintK = sprint && moving > 5 ? 1 : 0;
+  const bobK = Math.min(1, moving / 4) * (1 - ads * 0.85); const sprintK = run.ease(dt, sprint && moving > 5);
   const vk = Math.tan(28 * Math.PI / 180) / Math.tan(33 * Math.PI / 180); const hx = ud.hip.x * vk, hy = ud.hip.y * vk, hz = ud.hip.z, ax = -ud.sight.x, ay = -ud.sight.y, az = ud.adsZ - ud.sight.z; const vo = feel.vm();
   w.vm.position.set(hx + (ax - hx) * ads + Math.sin(player.bob) * 0.012 * bobK + sprintK * 0.03, hy + (ay - hy) * ads - Math.abs(Math.cos(player.bob)) * 0.01 * bobK - sprintK * 0.03, hz + (az - hz) * ads + vo.z * (1 - ads * 0.5)); w.vm.position.x += vo.x * (1 - ads * 0.6); w.vm.position.y += vo.y * (1 - ads * 0.6);
   // the barrel converges on the crosshair: aim the bore line from the muzzle's place on screen at a point 18 m down
@@ -581,7 +581,7 @@ function update(dt) {
   // --- zombies ---
   updateZombies(dt);
   // --- pickups ---
-  for (let i = pickups.length - 1; i >= 0; i--) { const pk = pickups[i]; pk.t += dt; pk.m.position.y = 0.45 + Math.sin(pk.t * 3) * 0.1; pk.m.rotation.y += dt * 1.5; if (Math.hypot(pk.x - player.x, pk.z - player.z) < 1.6) { if (pk.type === 'ammo') { S.ammo[0].res += 30; S.ammo[1].res += 6; } else S.hp = Math.min(100, S.hp + 35); sfx.pickup(); scene.remove(pk.m); pickups.splice(i, 1); hud(); } else if (pk.t > 60) { scene.remove(pk.m); pickups.splice(i, 1); } }
+  for (let i = pickups.length - 1; i >= 0; i--) { const pk = pickups[i]; pk.t += dt; pk.m.position.y = 0.45 + groundAt(pk.x, pk.z) + Math.sin(pk.t * 3) * 0.1; pk.m.rotation.y += dt * 1.5; if (Math.hypot(pk.x - player.x, pk.z - player.z) < 1.6) { if (pk.type === 'ammo') { S.ammo[0].res += 30; S.ammo[1].res += 6; } else S.hp = Math.min(100, S.hp + 35); sfx.pickup(); scene.remove(pk.m); pickups.splice(i, 1); hud(); } else if (pk.t > 60) { scene.remove(pk.m); pickups.splice(i, 1); } }
   // --- regen ---
   if (S.time - (S.lastHurt || 0) > 6) S.hp = Math.min(100, S.hp + dt * 2);
   S.dmgT = Math.max(0, S.dmgT - dt * 1.5);
@@ -622,14 +622,14 @@ function updateZombies(dt) {
     // ---- pose (skinned character + procedural zombie layer) ----
     const ac = z.actor; if (!ac) continue;
     const fall = z.dead >= 0 ? Math.min(1, z.dead / 0.7) : 0; const sink = z.dead > 3 ? (z.dead - 3) * 0.25 : 0;
-    ac.root.position.set(z.x, -sink, z.z); ac.root.rotation.set(-fall * fall * 1.5, z.yaw, 0, 'YXZ');
+    z.gy = (z.gy || 0) + (groundAt(z.x, z.z) - (z.gy || 0)) * (1 - Math.exp(-dt * 10)); ac.root.position.set(z.x, z.gy - sink, z.z); ac.root.rotation.set(-fall * fall * 1.5, z.yaw, 0, 'YXZ');
     const dd = Math.hypot(z.x - camera.position.x, z.z - camera.position.z);
-    if (W.sees && dd > 3 && !(ac.root.visible = W.sees(z.x, 1, z.z, 2))) ac.headWorld.set(z.x, 1.62 * z.sc, z.z); /* phones: behind the player, no pose needed */
+    if (W.sees && dd > 3 && !(ac.root.visible = W.sees(z.x, 1, z.z, 2))) ac.headWorld.set(z.x, 1.62 * z.sc + z.gy, z.z); /* phones: behind the player, no pose needed */
     else if (z.dead >= 0) { if (fall < 1) ac.mixer.update(dt * (1 - fall)); }
     else if (dd < (TOUCH ? 35 : 110) || ((S.frameN + i) & 1)) { ac.mixer.update(dd < (TOUCH ? 35 : 110) ? dt : dt * 2); if (dd < 70) zombiePose(ac, z, S.time + i); else ac.root.updateMatrixWorld(true); if (ac.bones.Head) ac.bones.Head.getWorldPosition(ac.headWorld); }
     ac.uni.uFlash.value = z.flash > 0 ? 0.55 : 0;
     if (z.dead < 0) { z.hx = ac.headWorld.x; z.hy = ac.headWorld.y + 0.09 * z.sc; z.hz = ac.headWorld.z; }
-    if (blobs) blobs.setMatrixAt(drawn, _m.makeRotationY(z.yaw).setPosition(z.x, 0.04, z.z));
+    if (blobs) blobs.setMatrixAt(drawn, _m.makeRotationY(z.yaw).setPosition(z.x, 0.04 + z.gy, z.z));
     drawn++;
   }
   if (blobs) { blobs.count = drawn; blobs.instanceMatrix.needsUpdate = true; }

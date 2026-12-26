@@ -13,6 +13,18 @@ class Spring { // critically-damped-ish spring around a target
 
 export const TUNE = { keep: 0.35, apply: 34, recover: 6.5, hold: 0.09, shakeDecay: 1.7, shakePitch: 0.03, shakeYaw: 0.03, shakeRoll: 0.045, swayLag: 0.0016, swayMax: 0.075, sprintFov: 6 };
 
+// running: the bar has to refill to `again` once it has been emptied. Without that gap the run switched on and off on every
+// frame at the bottom of the bar and shook the whole picture (field of view, gun and speed all follow it)
+export const RUN = { drain: 0.22, fill: 0.15, again: 0.5 };
+export class Stamina {
+  constructor() { this.v = 1; this.spent = false; this.k = 0; }
+  update(dt, want) { // want: the player asks to run and moves forward; k eases 0..1 for everything that is drawn
+    if (this.v <= 0) this.spent = true; else if (this.spent && this.v >= RUN.again) this.spent = false;
+    const on = want && !this.spent; this.v = Math.max(0, Math.min(1, this.v + (on ? -RUN.drain : RUN.fill) * dt)); return on;
+  }
+  ease(dt, on) { return (this.k = damp(this.k, on ? 1 : 0, 9, dt)); }
+}
+
 export class Feel {
   constructor() {
     this.recV = 0; this.recY = 0; this.recB = 0; this.recG = 0; this.hold = 0; this.trauma = 0; this.t = 0; this.mdx = 0; this.mdy = 0;

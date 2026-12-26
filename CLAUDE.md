@@ -39,6 +39,7 @@ src/trees.js       有叶的树和绿篱（叶片卡片、风、远近两级）�
 src/world.js       碰撞网格、道路、地面、路灯、信号灯、车、树、边界、小地图；调用 buildCity()
 src/cull.js        手机用的实例剔除 InstanceCuller：视锥、距离、背面模块；阴影重画那一帧保留四周一圈
 src/gas.js         加油站 5571 Yonge（虚构品牌 FINCH FUEL）：GAS.site 地块、雨棚、加油机、价格立柱、GAS_CARS；便利店门面在 shops.js 的 FRONTS（b: 60）
+src/park.js        Olive Square 公园（5575 Yonge）：自己的坐标系（e 离街、s 沿街）、铺装、石墙、草坡、花池；parkHeight() 地面高度、parkShrubs() 灌木
 src/street.js      人行道、斑马线、围栏、电线杆、高压塔、消防栓、站牌；nearestRoad()
 src/fx.js          粒子、实拍天空 photoSky() / loadSky()（后备 makeSky()）、太阳 SUN、合成音效 Sfx
 src/zombie.js      Mixamo 骨骼角色（只用 Soldier）加载/僵尸化/程序化姿态
@@ -83,6 +84,7 @@ tests/e2e/shots.mjs  固定机位截图（shops* 是商铺，car-<车型>-front|
 - 手机中画质的目标：平常一帧约 200 次调用、140 万三角形以内。
 
 ## 关键约定
+- 地面高度用 `W.height(x, z)`（公园草坡、花池，其他地方是 0）；矮的障碍物给 `col.addLine/addPoly` 传高度 `top`，子弹才能从上面飞过（D-44）。
 - 坐标：x = 东，z = 南；原点 lat0 = 43.78060、lon0 = -79.41550；路口 XING = (-3, 92)；出生点 START = (-6, 128)。
 - three r155 以后是物理光照单位：半球光/环境光约为旧版 π 倍。
 - 立面 shader：常量 varying 经透视插值不精确，hash 前先 `floor()` 量化。

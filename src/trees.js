@@ -97,6 +97,12 @@ function hedge() { // 2 m of clipped hedge, 1 m tall
   return B.geometry();
 }
 
+function shrub() { // loose clump, 1 m across and 1 m tall before scaling
+  const r = rng(17), B = new Builder(); for (const a of [0, 1.57]) B.card(V(0, 0.3, 0), V(Math.cos(a) * 0.3, 0, Math.sin(a) * 0.3), V(0, 0.3, 0), UP, 'broad', 0.3);
+  for (let i = 0; i < 17; i++) { const y = 1 - (i + 0.5) / 17 * 0.95, a = i * 2.39996, h = Math.sqrt(1 - y * y * 0.9), n = V(Math.cos(a) * h, y, Math.sin(a) * h).normalize(), p = V(n.x * 0.36, 0.14 + y * 0.6, n.z * 0.36), f = n.clone().add(V(r() - 0.5, r() - 0.5, r() - 0.5)).normalize(), u = f.clone().cross(V(0.3, 0.2, 1)).normalize(), w = u.clone().cross(f); B.card(p, u.multiplyScalar(0.27), w.multiplyScalar(0.27), n.addScaledVector(UP, 0.5).normalize(), i % 3 ? 'fine' : 'broad', 0.4 + 0.6 * y); }
+  return B.geometry();
+}
+
 function foliageMaterial(sunDir) {
   const m = new THREE.MeshStandardMaterial({ map: atlas(), alphaTest: 0.42, side: THREE.DoubleSide, roughness: 0.78, metalness: 0, envMapIntensity: 0.55 });
   m.onBeforeCompile = sh => {
@@ -123,23 +129,25 @@ function foliageMaterial(sunDir) {
 
 // early October: mostly still green, some already turning
 const GREENS = ['#7d9150', '#6f8547', '#88984f', '#667f45', '#919a4c'], TURN = ['#c0a040', '#c98a3c', '#b8663a'];
-export function buildTrees(scene, trees, hedges, sunDir, nearR = 48, cull = null) {
+export function buildTrees(scene, trees, hedges, sunDir, nearR = 48, cull = null, shrubs = []) {
   const r = rng(61), mat = foliageMaterial(sunDir), grp = new THREE.Group(); grp.name = 'trees'; scene.add(grp);
   const T = [[511, 'broad'], [622, 'fine'], [733, 'broad'], null], geo = lod => T.map(t => t ? deciduous(t[0], t[1], lod) : conifer(lod)), gNear = geo(true), gFar = geo(false);
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), p = V(0, 0, 0), s = V(0, 0, 0), col = new THREE.Color(), ZERO = new THREE.Matrix4().makeScale(0, 0, 0);
   const chunks = new Map(), all = [];
   for (const t of trees) {
-    const k = t.ev ? 3 : Math.floor(r() * 3), w = Math.max(t.r * 1.18, t.H * 0.2) / R0 * (0.95 + r() * 0.1), h = t.H / H0;
+    const k = t.ev ? 3 : t.slim ? (r(), 1) : Math.floor(r() * 3), w = Math.max(t.r * 1.18, t.H * 0.2) / R0 * (0.95 + r() * 0.1), h = t.H / H0;
     m4.compose(p.set(t.x, 0, t.z), q.setFromAxisAngle(UP, r() * 6.28), s.set(w, h, w)); col.set(t.ev ? '#4a6148' : r() < 0.17 ? TURN[Math.floor(r() * 3)] : GREENS[Math.floor(r() * 5)]).multiplyScalar(0.85 + r() * 0.3);
     const o = { x: t.x, z: t.z, k, m: m4.clone(), c: col.clone(), near: false }; all.push(o); const id = cull ? k : k + '|' + Math.floor(t.x / 260) + '|' + Math.floor(t.z / 260); if (!chunks.has(id)) chunks.set(id, []); chunks.get(id).push(o);
   }
   // far trees in 260 m chunks so the camera can cull them; phones cull tree by tree instead (cull.js), in 4 draw calls
   for (const L of chunks.values()) { const im = new THREE.InstancedMesh(gFar[L[0].k], mat, L.length); L.forEach((o, i) => { o.im = im; o.i = i; im.setMatrixAt(i, o.m); im.setColorAt(i, o.c); }); im.computeBoundingSphere(); im.receiveShadow = true; im.matrixAutoUpdate = false; grp.add(im); if (cull) L.it = cull.add(im); L.forEach(o => { o.it = L.it; }); }
-  const CAP = 90, near = gNear.map(g => { const im = new THREE.InstancedMesh(g, mat, CAP); im.setColorAt(0, col); im.count = 0; im.frustumCulled = false; im.userData.dynamic = true; im.castShadow = im.receiveShadow = true; im.matrixAutoUpdate = false; grp.add(im); return im; });
+  const MOST = 20, CAP = 90, near = gNear.map(g => { const im = new THREE.InstancedMesh(g, mat, CAP); im.setColorAt(0, col); im.count = 0; im.frustumCulled = false; im.userData.dynamic = true; im.castShadow = im.receiveShadow = true; im.matrixAutoUpdate = false; grp.add(im); return im; });
   if (hedges.length) { const im = new THREE.InstancedMesh(hedge(), mat, hedges.length); hedges.forEach((h, i) => { im.setMatrixAt(i, m4.compose(p.set(h[0], 0, h[1]), q.setFromAxisAngle(UP, h[2]), s.set(h[3] / 2, 0.85 + r() * 0.15, 1))); im.setColorAt(i, col.set('#5d7446').multiplyScalar(0.85 + r() * 0.25)); }); im.computeBoundingSphere(); im.receiveShadow = true; im.matrixAutoUpdate = false; grp.add(im); }
+  if (shrubs.length) { const im = new THREE.InstancedMesh(shrub(), mat, shrubs.length); im.name = 'shrubs'; shrubs.forEach(([x, z, y, w, h, a, c], i) => { im.setMatrixAt(i, m4.compose(p.set(x, y, z), q.setFromAxisAngle(UP, a), s.set(w, h, w))); im.setColorAt(i, col.set(c).multiplyScalar(0.85 + r() * 0.3)); }); im.computeBoundingSphere(); im.receiveShadow = true; im.matrixAutoUpdate = false; grp.add(im); if (cull) cull.add(im, { far: 75 }); }
   const update = (px, pz) => {
-    const n = [0, 0, 0, 0], dirty = new Set();
-    for (const o of all) { const on = (o.x - px) ** 2 + (o.z - pz) ** 2 < nearR * nearR && n[o.k] < CAP; if (on && (!cull || cull.sees(o.x, 6, o.z, 9))) { near[o.k].setMatrixAt(n[o.k], o.m); near[o.k].setColorAt(n[o.k]++, o.c); } if (on !== o.near) { o.near = on; if (o.it) { o.it.hidden[o.i] = on ? 1 : 0; continue; } o.im.setMatrixAt(o.i, on ? ZERO : o.m); dirty.add(o.im); } }
+    const n = [0, 0, 0, 0], dirty = new Set(); let r2 = nearR * nearR;
+    if (cull) { const d = all.map(o => (o.x - px) ** 2 + (o.z - pz) ** 2).filter(v => v < r2).sort((a, b) => a - b); if (d.length > MOST) r2 = d[MOST]; } // phones: only the nearest trees in full, or a park costs too much
+    for (const o of all) { const on = (o.x - px) ** 2 + (o.z - pz) ** 2 < r2 && n[o.k] < CAP; if (on && (!cull || cull.sees(o.x, 6, o.z, 9))) { near[o.k].setMatrixAt(n[o.k], o.m); near[o.k].setColorAt(n[o.k]++, o.c); } if (on !== o.near) { o.near = on; if (o.it) { o.it.hidden[o.i] = on ? 1 : 0; continue; } o.im.setMatrixAt(o.i, on ? ZERO : o.m); dirty.add(o.im); } }
     near.forEach((im, k) => { im.count = n[k]; im.instanceMatrix.needsUpdate = true; im.instanceColor.needsUpdate = true; }); dirty.forEach(im => { im.instanceMatrix.needsUpdate = true; });
   };
   return { update, count: all.length };
