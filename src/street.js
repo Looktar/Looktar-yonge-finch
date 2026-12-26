@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { GAS } from './gas.js';
-import { wornMaterial } from './pbr.js';
+import { masonryMaterial, wornMaterial } from './pbr.js';
 import { jerseyKit, coneKit, drumKit, hydrantKit, binKit, benchKit, newsboxKit, utilityPoleKit, shelterKit } from './props.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { X } from './data_x.js';
@@ -54,7 +54,7 @@ function fenceTexture() {
 }
 
 export function addStreetscape(scene, ctx) {
-  const { col, roads, onRoad, rng, X: D, walkMat, PLAY_C, PLAY_R } = ctx; const r = rng;
+  const { col, roads, onRoad, rng, X: D, walkMat, PLAY_C, PLAY_R, small } = ctx; const r = rng;
   const inPlay = (x, z, m = 0) => Math.hypot(x - PLAY_C[0], z - PLAY_C[1]) < PLAY_R + m;
   const e = new THREE.Euler(), q = new THREE.Quaternion(), m4 = new THREE.Matrix4(), v = new THREE.Vector3(), one = new THREE.Vector3(1, 1, 1);
 
@@ -78,7 +78,7 @@ export function addStreetscape(scene, ctx) {
   {
     const fenceMat = new THREE.MeshStandardMaterial({ color: 0x8a8f94, metalness: 0.6, roughness: 0.5, alphaMap: fenceTexture(), alphaTest: 0.4, side: THREE.DoubleSide });
     const postMat = new THREE.MeshStandardMaterial({ color: 0x6d7276, metalness: 0.6, roughness: 0.5 });
-    const wallMat = new THREE.MeshStandardMaterial({ color: 0x77736c, roughness: 0.9 });
+    const wallMat = masonryMaterial('precast', small, { color: 0x9a948a, panel: [2.4, 4] }); // garden and retaining walls
     const fp = [], po = [], wa = [];
     for (const s of D.F) { const p = s.p; if (!p.some(q2 => inPlay(q2[0], q2[1], 30))) continue; for (let i = 0; i < p.length - 1; i++) { const a = p[i], b = p[i + 1]; const dx = b[0] - a[0], dz = b[1] - a[1]; const L = Math.hypot(dx, dz); if (L < 0.2) continue; const g = new THREE.PlaneGeometry(L, 1.6); const uv = g.attributes.uv; for (let k = 0; k < uv.count; k++) uv.setXY(k, uv.getX(k) * L / 0.9, uv.getY(k) * 1.6 / 0.9); g.rotateY(-Math.atan2(dz, dx)); g.translate((a[0] + b[0]) / 2, 0.8, (a[1] + b[1]) / 2); fp.push(g);
       for (let t = 0; t <= L; t += 3) { po.push(new THREE.CylinderGeometry(0.03, 0.03, 1.7, 5).translate(a[0] + dx / L * t, 0.85, a[1] + dz / L * t)); }

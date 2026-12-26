@@ -123,7 +123,7 @@ function foliageMaterial(sunDir) {
 
 // early October: mostly still green, some already turning
 const GREENS = ['#7d9150', '#6f8547', '#88984f', '#667f45', '#919a4c'], TURN = ['#c0a040', '#c98a3c', '#b8663a'];
-export function buildTrees(scene, trees, hedges, sunDir, nearR = 48) {
+export function buildTrees(scene, trees, hedges, sunDir, nearR = 48, cull = null) {
   const r = rng(61), mat = foliageMaterial(sunDir), grp = new THREE.Group(); grp.name = 'trees'; scene.add(grp);
   const T = [[511, 'broad'], [622, 'fine'], [733, 'broad'], null], geo = lod => T.map(t => t ? deciduous(t[0], t[1], lod) : conifer(lod)), gNear = geo(true), gFar = geo(false);
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), p = V(0, 0, 0), s = V(0, 0, 0), col = new THREE.Color(), ZERO = new THREE.Matrix4().makeScale(0, 0, 0);
@@ -131,15 +131,15 @@ export function buildTrees(scene, trees, hedges, sunDir, nearR = 48) {
   for (const t of trees) {
     const k = t.ev ? 3 : Math.floor(r() * 3), w = Math.max(t.r * 1.18, t.H * 0.2) / R0 * (0.95 + r() * 0.1), h = t.H / H0;
     m4.compose(p.set(t.x, 0, t.z), q.setFromAxisAngle(UP, r() * 6.28), s.set(w, h, w)); col.set(t.ev ? '#4a6148' : r() < 0.17 ? TURN[Math.floor(r() * 3)] : GREENS[Math.floor(r() * 5)]).multiplyScalar(0.85 + r() * 0.3);
-    const o = { x: t.x, z: t.z, k, m: m4.clone(), c: col.clone(), near: false }; all.push(o); const id = k + '|' + Math.floor(t.x / 260) + '|' + Math.floor(t.z / 260); if (!chunks.has(id)) chunks.set(id, []); chunks.get(id).push(o);
+    const o = { x: t.x, z: t.z, k, m: m4.clone(), c: col.clone(), near: false }; all.push(o); const id = cull ? k : k + '|' + Math.floor(t.x / 260) + '|' + Math.floor(t.z / 260); if (!chunks.has(id)) chunks.set(id, []); chunks.get(id).push(o);
   }
-  // far trees in 260 m chunks so the camera can cull them
-  for (const L of chunks.values()) { const im = new THREE.InstancedMesh(gFar[L[0].k], mat, L.length); L.forEach((o, i) => { o.im = im; o.i = i; im.setMatrixAt(i, o.m); im.setColorAt(i, o.c); }); im.computeBoundingSphere(); im.receiveShadow = true; im.matrixAutoUpdate = false; grp.add(im); }
-  const CAP = 90, near = gNear.map(g => { const im = new THREE.InstancedMesh(g, mat, CAP); im.setColorAt(0, col); im.count = 0; im.frustumCulled = false; im.castShadow = im.receiveShadow = true; im.matrixAutoUpdate = false; grp.add(im); return im; });
+  // far trees in 260 m chunks so the camera can cull them; phones cull tree by tree instead (cull.js), in 4 draw calls
+  for (const L of chunks.values()) { const im = new THREE.InstancedMesh(gFar[L[0].k], mat, L.length); L.forEach((o, i) => { o.im = im; o.i = i; im.setMatrixAt(i, o.m); im.setColorAt(i, o.c); }); im.computeBoundingSphere(); im.receiveShadow = true; im.matrixAutoUpdate = false; grp.add(im); if (cull) L.it = cull.add(im); L.forEach(o => { o.it = L.it; }); }
+  const CAP = 90, near = gNear.map(g => { const im = new THREE.InstancedMesh(g, mat, CAP); im.setColorAt(0, col); im.count = 0; im.frustumCulled = false; im.userData.dynamic = true; im.castShadow = im.receiveShadow = true; im.matrixAutoUpdate = false; grp.add(im); return im; });
   if (hedges.length) { const im = new THREE.InstancedMesh(hedge(), mat, hedges.length); hedges.forEach((h, i) => { im.setMatrixAt(i, m4.compose(p.set(h[0], 0, h[1]), q.setFromAxisAngle(UP, h[2]), s.set(h[3] / 2, 0.85 + r() * 0.15, 1))); im.setColorAt(i, col.set('#5d7446').multiplyScalar(0.85 + r() * 0.25)); }); im.computeBoundingSphere(); im.receiveShadow = true; im.matrixAutoUpdate = false; grp.add(im); }
   const update = (px, pz) => {
     const n = [0, 0, 0, 0], dirty = new Set();
-    for (const o of all) { const on = (o.x - px) ** 2 + (o.z - pz) ** 2 < nearR * nearR && n[o.k] < CAP; if (on) { near[o.k].setMatrixAt(n[o.k], o.m); near[o.k].setColorAt(n[o.k]++, o.c); } if (on !== o.near) { o.near = on; o.im.setMatrixAt(o.i, on ? ZERO : o.m); dirty.add(o.im); } }
+    for (const o of all) { const on = (o.x - px) ** 2 + (o.z - pz) ** 2 < nearR * nearR && n[o.k] < CAP; if (on && (!cull || cull.sees(o.x, 6, o.z, 9))) { near[o.k].setMatrixAt(n[o.k], o.m); near[o.k].setColorAt(n[o.k]++, o.c); } if (on !== o.near) { o.near = on; if (o.it) { o.it.hidden[o.i] = on ? 1 : 0; continue; } o.im.setMatrixAt(o.i, on ? ZERO : o.m); dirty.add(o.im); } }
     near.forEach((im, k) => { im.count = n[k]; im.instanceMatrix.needsUpdate = true; im.instanceColor.needsUpdate = true; }); dirty.forEach(im => { im.instanceMatrix.needsUpdate = true; });
   };
   return { update, count: all.length };

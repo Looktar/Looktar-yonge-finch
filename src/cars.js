@@ -77,11 +77,11 @@ function glassMaterial() {
 export function buildCars(scene, cars, base = '', small = false) {
   const s = small ? '_s' : '', tl = new THREE.TextureLoader().setPath(base + 'models/'), tex = (f, srgb) => tl.loadAsync(f).then(t => { t.flipY = false; t.anisotropy = small ? 2 : 6; if (srgb) t.colorSpace = THREE.SRGBColorSpace; return t; });
   const sets = []; let last = null;
-  const update = (px, pz, near = 45) => {
-    last = [px, pz, near]; const n2 = near * near;
+  const update = (px, pz, near = 45, sees = null) => { // sees(x, y, z, r): phones leave out the cars behind the camera
+    last = [px, pz, near, sees]; const n2 = near * near;
     for (const S of sets) {
       let p = 0, q = 0;
-      S.mine.forEach((c, i) => { const isN = (c.x - px) ** 2 + (c.z - pz) ** 2 < n2, k = isN ? p++ : q++; for (const im of isN ? S.near : S.far) { im.setMatrixAt(k, S.M[i]); if (im.instanceColor) im.setColorAt(k, S.C[i]); im.geometry.attributes.aFx.setXYZ(k, c.haz && !c.burn ? 1 : 0, c.burn ? 1 : 0, c.dirt); } });
+      S.mine.forEach((c, i) => { if (sees && !sees(c.x, 0.8, c.z, 3.2)) return; const isN = (c.x - px) ** 2 + (c.z - pz) ** 2 < n2, k = isN ? p++ : q++; for (const im of isN ? S.near : S.far) { im.setMatrixAt(k, S.M[i]); if (im.instanceColor) im.setColorAt(k, S.C[i]); im.geometry.attributes.aFx.setXYZ(k, c.haz && !c.burn ? 1 : 0, c.burn ? 1 : 0, c.dirt); } });
       for (const [set, n] of [[S.near, p], [S.far, q]]) for (const im of set) { im.count = n; im.instanceMatrix.needsUpdate = true; im.geometry.attributes.aFx.needsUpdate = true; if (im.instanceColor) im.instanceColor.needsUpdate = true; }
     }
   };
@@ -90,7 +90,7 @@ export function buildCars(scene, cars, base = '', small = false) {
     const body = paintMaterial(col, orm), glass = glassMaterial(), up = new THREE.Vector3(0, 1, 0), one = new THREE.Vector3(1, 1, 1), e = new THREE.Euler();
     for (const k of NAMES) {
       const mine = cars.filter(c => c.kind === k), n = mine.length; if (!n) continue;
-      const make = (g, mat, paint) => { const q = g.clone(); q.setAttribute('aFx', new THREE.InstancedBufferAttribute(new Float32Array(n * 3), 3)); const im = new THREE.InstancedMesh(q, mat, n); if (paint) im.setColorAt(0, new THREE.Color()); im.name = 'car_' + k; im.frustumCulled = false; im.castShadow = paint; im.receiveShadow = true; scene.add(im); return im; };
+      const make = (g, mat, paint) => { const q = g.clone(); q.setAttribute('aFx', new THREE.InstancedBufferAttribute(new Float32Array(n * 3), 3)); const im = new THREE.InstancedMesh(q, mat, n); if (paint) im.setColorAt(0, new THREE.Color()); im.name = 'car_' + k; im.userData.dynamic = true; im.frustumCulled = false; im.castShadow = paint; im.receiveShadow = true; scene.add(im); return im; };
       sets.push({ mine, near: [make(G[k], body, true), make(G[k + '_glass'], glass, false)], far: [make(G[k + '_far'], body, true)], C: mine.map(c => new THREE.Color(c.burn ? '#0d0b0a' : c.c)),
         M: mine.map(c => new THREE.Matrix4().compose(new THREE.Vector3(c.x, 0, c.z), c.tilt ? new THREE.Quaternion().setFromEuler(e.set(c.tilt[0], c.a, c.tilt[1])) : new THREE.Quaternion().setFromAxisAngle(up, c.a), one)) });
     }

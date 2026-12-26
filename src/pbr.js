@@ -15,17 +15,19 @@ export function tex(name, srgb, repeat = 1) {
   return (cache[key] = t);
 }
 // real-world tile sizes of the scans (metres)
-export const TILE = { road: 3.0, walk: 2.0, grass: 2.0, brick: 1.0, stucco: 2.0, precast: 2.71, granite: 1.8 };
+export const TILE = { road: 3.0, walk: 2.0, grass: 2.0, brick: 1.0, stucco: 2.0, precast: 1.5, granite: 0.6 };
 
 // wall layers, in the order the facade shader indexes them
 export const WALL_LAYERS = ['brick', 'stucco', 'precast', 'granite'];
-const WS = 512;
 function blank() { const t = new THREE.DataArrayTexture(new Uint8Array(4 * WALL_LAYERS.length).fill(128), 1, 1, WALL_LAYERS.length); t.needsUpdate = true; return t; }
 
-// returns { col, nor, mean: Vector3[], ready: Promise } ; textures start as flat grey and fill in when loaded
-export function wallArrays() {
+// returns { col, nor, mean: Vector3[], ready: Promise }, one set for the whole game; textures start as flat grey and fill in
+// when loaded. nor: R, G = normal, B = roughness (tools/build_walls.py). Phones get 512 px tiles, desktops 1024.
+let walls = null;
+export function wallArrays(small = false) {
+  if (walls) return walls; const WS = small ? 512 : 1024;
   const out = { col: blank(), nor: blank(), mean: WALL_LAYERS.map(() => new THREE.Vector3(0.5, 0.5, 0.5)) };
-  const load = n => new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = rej; im.src = 'tex/' + n + '.jpg'; });
+  const load = n => new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = rej; im.src = 'tex/' + n + (small ? '' : '_1k') + '.jpg'; });
   const pack = (imgs, srgb) => {
     const c = document.createElement('canvas'); c.width = c.height = WS; const g = c.getContext('2d', { willReadFrequently: true });
     const data = new Uint8Array(WS * WS * 4 * imgs.length); const means = [];
@@ -46,7 +48,7 @@ export function wallArrays() {
     c.means.forEach((m, i) => out.mean[i].set(...m.map(v => (v < 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4)))));
     out.col = c.t; out.nor = n.t; return out;
   }).catch(e => { console.warn('wall textures failed', e); return out; });
-  return out;
+  return (walls = out);
 }
 
 // ---- after-rain wet ground: shared by roads, sidewalks and the ground plane ----
@@ -65,16 +67,62 @@ export function wearTexture() {
   if (!WEAR.uWear.value) { const t = new THREE.TextureLoader().load('tex/wear.webp'); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 4; t.colorSpace = THREE.NoColorSpace; WEAR.uWear.value = t; }
   return WEAR;
 }
-// walls: long runs of dirt down from the parapet, shorter ones from ledges, blotches, and splashed soil at the foot.
-// F = metres along the wall and up it, top = height of this wall's upper edge (0 = unknown); returns colour * dirt
+// walls: long runs of dirt down from the parapet, shorter ones below window sills and ledges, faint blotches, and
+// splashed soil at the foot; the open wall in between stays clean enough to read as stone, brick or concrete.
+// F = metres along the wall and up it, top = height of this wall's upper edge (0 = unknown), led = metres below the
+// nearest sill or ledge (negative = none), k = how readily this material holds dirt; returns colour * dirt
 export const WALL_OLD = `uniform sampler2D uWear; uniform float uOld;
-  vec3 wallOld(vec3 c, vec2 F, float top, float seed, float k){ vec2 so = vec2(seed * 0.37, seed * 0.11);
+  vec3 wallOld(vec3 c, vec2 F, float top, float seed, float k, float led){ vec2 so = vec2(seed * 0.37, seed * 0.11);
     float run = texture2D(uWear, vec2(F.x / 7.0, F.y / 9.0) + so).b, bl = texture2D(uWear, F / 6.3 + so.yx).g;
     float d = top - F.y, len = texture2D(uWear, vec2(F.x / 11.0 + so.y, 0.31)).b, thin = texture2D(uWear, vec2(F.x / 4.3 + so.x, 0.62 + F.y * 0.006)).b;
     float par = top > 0.5 && d > -0.1 ? thin * exp(-max(d, 0.0) / (0.35 + 7.0 * len)) + 0.22 * exp(-max(d, 0.0) / 0.25) : 0.0;
+    float sill = led >= 0.0 ? thin * exp(-led / (0.2 + 1.5 * len)) + 0.12 * exp(-led / 0.08) : 0.0;
     float foot = (1.0 - smoothstep(0.05, 0.45 + 1.1 * bl, F.y)) * step(-0.2, F.y);
-    float dirt = clamp(run * 0.6 + par * 1.25 + smoothstep(0.4, 0.8, bl) * 0.22, 0.0, 0.72) * k * uOld;
+    float dirt = clamp(run * 0.22 + par * 1.25 + sill * 1.1 + smoothstep(0.45, 0.85, bl) * 0.16, 0.0, 0.72) * k * uOld;
     c *= mix(vec3(1.0), vec3(0.36, 0.33, 0.29), dirt); return mix(c, c * vec3(0.46, 0.41, 0.35), foot * 0.75 * k * uOld); }`;
+// the wall material itself: scan (detail only: divided by its mean, so the building keeps its own colour), panel joints,
+// a slightly different tone and tilt for every panel. layer = WALL_LAYERS index; J = position in the panel grid (m),
+// P = panel size (m, x <= 0: no panels). Leaves the tangent-space normal in gWT and the roughness in gWR.
+const byLayer = f => WALL_LAYERS.slice(0, -1).map((n, i) => `L == ${i} ? ${f(n, i)} : `).join('') + f(WALL_LAYERS[WALL_LAYERS.length - 1], WALL_LAYERS.length - 1);
+const DIRT = { brick: 0.8, stucco: 1.0, precast: 0.9, granite: 0.5 };
+export const WALL_SURF = `uniform highp sampler2DArray uWC; uniform highp sampler2DArray uWN; uniform vec3 uWM[${WALL_LAYERS.length}];
+  vec3 gWT; float gWR;
+  float wsh(vec2 p){ vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
+  float wallDirt(int L){ return ${byLayer(n => DIRT[n].toFixed(2))}; }
+  vec3 wallSurf(vec3 c, int L, vec2 F, vec2 J, vec2 P, float seed){
+    float tl = ${byLayer(n => TILE[n].toFixed(2))}; vec3 uvw = vec3(F.x / tl, -F.y / tl, float(L));
+    vec3 nr = texture(uWN, uvw).xyz; gWT = vec3(nr.xy * 2.0 - 1.0, 1.0); gWR = nr.z;
+    c *= pow(texture(uWC, uvw).rgb, vec3(2.2)) / max(uWM[L], vec3(0.02)); /* the array is stored raw, not sRGB */
+    c *= 0.93 + 0.14 * texture2D(uWear, F / 19.0 + seed * 0.13).g;
+    if (P.x > 0.0) { vec2 q = J / P, id = floor(q), f = q - id, e = min(f, 1.0 - f) * P, px = fwidth(J) + 1e-4;
+      float hw = L == ${WALL_LAYERS.indexOf('granite')} ? 0.007 : 0.011, a = wsh(id + seed), b = wsh(id.yx * 1.7 + seed + 3.1), near = 1.0 - smoothstep(0.006, 0.03, max(px.x, px.y));
+      vec2 ln = clamp((hw + 0.5 * px - e) / px, 0.0, 1.0) * min(vec2(1.0), 2.0 * hw / px); float j = max(ln.x, ln.y);
+      c *= (1.0 + (a - 0.5) * (L == ${WALL_LAYERS.indexOf('granite')} ? 0.17 : 0.1)) * mix(vec3(0.985, 1.0, 1.02), vec3(1.02, 1.0, 0.965), b) * (1.0 - 0.8 * j);
+      gWT.xy += (1.0 - smoothstep(vec2(hw), vec2(hw + 0.014), e)) * sign(f - 0.5) * 0.55 * near + (vec2(a, b) - 0.5) * 0.014; gWR = mix(gWR, 0.9, j); }
+    return c; }`;
+// walls that are not part of a building (garden walls, balcony slabs): the same material, laid out in world space
+export function masonryMaterial(layer, small, opts = {}) {
+  const { panel = [0, 0], ...o } = opts, m = new THREE.MeshStandardMaterial({ roughness: 0.85, ...o }), WA = wallArrays(small);
+  const U = { uWC: { value: WA.col }, uWN: { value: WA.nor }, uWM: { value: WA.mean } }; WA.ready.then(a => { U.uWC.value = a.col; U.uWN.value = a.nor; });
+  m.onBeforeCompile = sh => {
+    Object.assign(sh.uniforms, U, wearTexture());
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vMP; varying vec3 vMN;').replace('#include <begin_vertex>', `#include <begin_vertex>
+      { mat4 im = modelMatrix;
+        #ifdef USE_INSTANCING
+          im = modelMatrix * instanceMatrix;
+        #endif
+        vMP = (im * vec4(position, 1.0)).xyz; vMN = mat3(im) * normal; }`);
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>\nvarying vec3 vMP; varying vec3 vMN; ${WALL_OLD} ${WALL_SURF} float gUp;`)
+      .replace('#include <color_fragment>', `#include <color_fragment>
+      { vec3 n = normalize(vMN); gUp = step(0.7, abs(n.y)); vec2 F = gUp > 0.5 ? vMP.xz : vec2(dot(vMP.xz, normalize(vec2(-n.z, n.x) + 1e-5)), vMP.y);
+        diffuseColor.rgb = wallSurf(diffuseColor.rgb, ${WALL_LAYERS.indexOf(layer)}, F, F, gUp > 0.5 ? vec2(0.0) : vec2(${panel.map(v => v.toFixed(2)).join(', ')}), 3.0);
+        if (gUp < 0.5) diffuseColor.rgb = wallOld(diffuseColor.rgb, F, 0.0, 3.0, wallDirt(${WALL_LAYERS.indexOf(layer)}), -1.0); }`)
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = gWR;')
+      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+        if (gUp < 0.5) { vec3 up = (viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz, T = normalize(cross(normal, up)); normal = normalize(normal + T * gWT.x + up * gWT.y); }`);
+  };
+  m.customProgramCacheKey = () => 'masonry' + layer + panel; return m;
+}
 const WEAR_GLSL = `uniform sampler2D uWear, uTrk; uniform vec3 uTrkO; uniform float uOld; vec3 gTrk;
   vec3 wearTrk(vec2 p){ return texture2D(uTrk, (p - uTrkO.xy) / uTrkO.z).rgb * uOld; }`;
 // lane paint, kerbs and other simple flat-coloured surfaces: scuffed through to the ground (cut = true) or just stained
