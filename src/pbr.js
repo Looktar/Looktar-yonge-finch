@@ -54,21 +54,57 @@ export function wallArrays() {
 // near-mirror water placed by world-space noise; everything else is damp (darker, smoother, sheen of the sky)
 const BLACK = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1); BLACK.needsUpdate = true;
 export const WET = { tRefl: { value: BLACK }, uTexMat: { value: new THREE.Matrix4() }, uWet: { value: 1 }, uReflOn: { value: 0 }, BLACK };
+
+// ---- weathering: wear.webp (tools/build_wear.py: R old asphalt from above, G worn paint / blotches, B rain streaks)
+// and a map of the district drawn from the road and building data (world.js wearMap: R wheel paths, G silt along
+// kerbs and walls, B oil dripped along the lane centres)
+export const WEAR = { uWear: { value: null }, uTrk: { value: BLACK }, uTrkO: { value: new THREE.Vector3(0, 0, 1) }, uOld: { value: 1 } };
+export function wearTexture() {
+  if (!WEAR.uWear.value) { const t = new THREE.TextureLoader().load('tex/wear.webp'); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 4; t.colorSpace = THREE.NoColorSpace; WEAR.uWear.value = t; }
+  return WEAR;
+}
+// walls: long runs of dirt down from the parapet, shorter ones from ledges, blotches, and splashed soil at the foot.
+// F = metres along the wall and up it, top = height of this wall's upper edge (0 = unknown); returns colour * dirt
+export const WALL_OLD = `uniform sampler2D uWear; uniform float uOld;
+  vec3 wallOld(vec3 c, vec2 F, float top, float seed, float k){ vec2 so = vec2(seed * 0.37, seed * 0.11);
+    float run = texture2D(uWear, vec2(F.x / 7.0, F.y / 9.0) + so).b, bl = texture2D(uWear, F / 6.3 + so.yx).g;
+    float d = top - F.y, len = texture2D(uWear, vec2(F.x / 11.0 + so.y, 0.31)).b, thin = texture2D(uWear, vec2(F.x / 4.3 + so.x, 0.62 + F.y * 0.006)).b;
+    float par = top > 0.5 && d > -0.1 ? thin * exp(-max(d, 0.0) / (0.35 + 7.0 * len)) + 0.22 * exp(-max(d, 0.0) / 0.25) : 0.0;
+    float foot = (1.0 - smoothstep(0.05, 0.45 + 1.1 * bl, F.y)) * step(-0.2, F.y);
+    float dirt = clamp(run * 0.6 + par * 1.25 + smoothstep(0.4, 0.8, bl) * 0.22, 0.0, 0.72) * k * uOld;
+    c *= mix(vec3(1.0), vec3(0.36, 0.33, 0.29), dirt); return mix(c, c * vec3(0.46, 0.41, 0.35), foot * 0.75 * k * uOld); }`;
+const WEAR_GLSL = `uniform sampler2D uWear, uTrk; uniform vec3 uTrkO; uniform float uOld; vec3 gTrk;
+  vec3 wearTrk(vec2 p){ return texture2D(uTrk, (p - uTrkO.xy) / uTrkO.z).rgb * uOld; }`;
+// lane paint, kerbs and other simple flat-coloured surfaces: scuffed through to the ground (cut = true) or just stained
+export function wornMaterial(opts, cut) {
+  const m = new THREE.MeshStandardMaterial(opts);
+  m.onBeforeCompile = sh => {
+    Object.assign(sh.uniforms, wearTexture());
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vWr;').replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvWr = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vWr; ' + WEAR_GLSL).replace('#include <map_fragment>', `#include <map_fragment>
+      { vec2 p = vWr.xz; gTrk = wearTrk(p); float w = texture2D(uWear, p / 2.7).g, w2 = texture2D(uWear, p.yx / 7.3 + 0.37).g, old = texture2D(uWear, p / 30.0).r;
+        float gone = w * 0.65 + w2 * 0.35 + gTrk.r * 0.16;
+        ${cut ? 'if (gone > 0.62) discard; diffuseColor.rgb *= mix(1.0, 0.5 + 0.9 * old, uOld) * (1.0 - uOld * 0.55 * smoothstep(0.38, 0.62, gone)) * (1.0 - 0.3 * gTrk.r);'
+              : 'diffuseColor.rgb *= mix(1.0, 0.45 + 1.0 * old, uOld) * (1.0 - uOld * 0.45 * smoothstep(0.4, 0.8, w)) * mix(1.0, 0.72, uOld * (1.0 - smoothstep(0.03, 0.12, vWr.y)));'} }`);
+  };
+  m.customProgramCacheKey = () => 'worn' + (cut ? 1 : 0); return m;
+}
 const WET_NOISE = `
   float wh(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
   float wn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(wh(i), wh(i + vec2(1, 0)), f.x), mix(wh(i + vec2(0, 1)), wh(i + vec2(1, 1)), f.x), f.y); }
-  float wetPud(vec2 p){ float n = wn(p * 0.16) * 0.6 + wn(p * 0.55 + 7.3) * 0.28 + wn(p * 2.1 + 3.1) * 0.12; return smoothstep(0.5, 0.555, n); }
+  float wetPud(vec2 p, vec3 k, float hold){ float n = wn(p * 0.16) * 0.55 + wn(p * 0.55 + 7.3) * 0.3 + wn(p * 2.1 + 3.1) * 0.15; n += k.r * 0.07 + k.g * 0.1 - 0.1 * uOld - (1.0 - hold) * 0.11; return smoothstep(0.5, 0.535, n); } /* water stands in the wheel ruts and gutters */
   float wetDamp(vec2 p){ return 0.65 + 0.35 * wn(p * 0.045 + 1.7); }`;
 export function wetPatch(sh, damp = '1.0', pud = '1.0') { // GLSL expressions: how much this surface holds water
-  Object.assign(sh.uniforms, WET);
+  Object.assign(sh.uniforms, WET, wearTexture());
   sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nuniform mat4 uTexMat; varying vec4 vRuv; varying vec3 vWw;')
     .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\n{ vec4 wq = modelMatrix * vec4(transformed, 1.0); vWw = wq.xyz; vRuv = uTexMat * wq; }');
   // everything is injected just before the emissive chunk: after the material's own colour, roughness and normal
   // code (including custom overrides) and before lighting uses them
   sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
-    uniform sampler2D tRefl; uniform float uWet, uReflOn; varying vec4 vRuv; varying vec3 vWw; float wPud, wDamp; ${WET_NOISE}`)
+    uniform sampler2D tRefl; uniform float uWet, uReflOn; varying vec4 vRuv; varying vec3 vWw; float wPud, wDamp; ${WEAR_GLSL} ${WET_NOISE}`)
+    .replace('#include <map_fragment>', '#include <map_fragment>\ngTrk = wearTrk(vWw.xz);')
     .replace('#include <emissivemap_fragment>', `{
-      wPud = wetPud(vWw.xz) * uWet * (${pud}); wDamp = wetDamp(vWw.xz) * uWet * (${damp});
+      wPud = wetPud(vWw.xz, gTrk, ${pud}) * uWet * step(0.01, ${pud}); wDamp = wetDamp(vWw.xz) * uWet * (${damp});
       diffuseColor.rgb *= mix(1.0, 0.5, wDamp) * mix(1.0, 0.35, wPud);
       roughnessFactor = mix(roughnessFactor, 0.44, wDamp); roughnessFactor = mix(roughnessFactor, 0.12, wPud);
       normal = normalize(mix(normal, normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz), wPud));
@@ -81,13 +117,22 @@ export function wetPatch(sh, damp = '1.0', pud = '1.0') { // GLSL expressions: h
       if (uReflOn > 0.5) { /* rough wet asphalt stretches reflections vertically (Saltline's long streaks of light) */
         float st = (1.0 - wPud) * 0.03 * vRuv.w; /* streak centred on the true reflection: a one-sided smear picked up the bright sky */
         for (int i = 0; i < 6; i++) { float o = (float(i) - 2.5) * st * 0.3; refl += texture2DProj(tRefl, vRuv + vec4(off * vRuv.w, o, 0.0)).rgb; }
-        refl /= 6.0; refl *= vec3(0.62, 0.64, 0.66); /* dirty street water: darker than a mirror, so far puddles do not read as snow */
+        refl /= 6.0; refl *= vec3(0.46, 0.475, 0.49); /* dirty street water: darker than a mirror, so far puddles do not read as snow */
       }
       float amt = uReflOn * wPud * mix(fres, 1.0, 0.25); /* only standing water mirrors; damp asphalt keeps its own (rougher) specular */
       outgoingLight = mix(outgoingLight, refl, clamp(amt, 0.0, 1.0));
     }
     #include <opaque_fragment>`);
 }
+
+// years on a city sidewalk: slabs of different age, stains, chewing gum, a dirty band along walls and kerbs
+const PAVE_GLSL = `vec3 paveOld(vec3 c, vec2 p, float px){
+    float ho = fract(sin(dot(floor(p / 1.5 + 0.5), vec2(41.3, 289.1))) * 43758.5453), old = texture2D(uWear, p / 23.0).r, bl = texture2D(uWear, p.yx / 5.3).g, k = 1.0 - smoothstep(0.02, 0.09, px);
+    float slab = mix(1.0, ho < 0.07 ? 1.16 : ho > 0.9 ? 0.8 : 0.93 + 0.13 * ho, 1.0 - smoothstep(0.15, 0.6, px));
+    vec2 gc = floor(p / 0.31), gf = fract(p / 0.31) - 0.5; float gh = fract(sin(dot(gc, vec2(127.1, 311.7))) * 43758.5453); vec2 go = vec2(fract(gh * 37.0), fract(gh * 91.0)) - 0.5;
+    float gum = step(0.86, gh) * (1.0 - smoothstep(0.05, 0.075, length(gf - go * 0.7))) * k;
+    float dirt = clamp(smoothstep(0.34, 0.75, bl) * 0.42 + gTrk.g * 0.5, 0.0, 0.75);
+    c *= slab * (0.62 + 0.76 * old); c = mix(c, c * vec3(0.5, 0.47, 0.43), dirt); return mix(c, vec3(0.05, 0.048, 0.046), gum * 0.6); }`;
 
 // ground material: photo grass and broom-finished concrete blended by a paved-area mask, both with normals,
 // plus a large-scale variation so the 2 m tiles do not visibly repeat
@@ -103,10 +148,10 @@ export function groundMaterial(mask) {
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vGW;')
       .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvGW = (modelMatrix * vec4(transformed, 1.0)).xyz;');
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
-      varying vec3 vGW; uniform sampler2D uGc, uGn, uGa, uCc, uCn, uCa, uMask; uniform vec3 uMaskO; float gK; vec3 gNts; float gRo;`)
+      varying vec3 vGW; uniform sampler2D uGc, uGn, uGa, uCc, uCn, uCa, uMask; uniform vec3 uMaskO; float gK; vec3 gNts; float gRo;\n/*PAVE*/`)
       .replace('#include <map_fragment>', `{
         vec2 w = vec2(vGW.x, -vGW.z);
-        gK = texture2D(uMask, (vGW.xz - uMaskO.xy) / uMaskO.z).r;
+        gTrk = wearTrk(vGW.xz); gK = texture2D(uMask, (vGW.xz - uMaskO.xy) / uMaskO.z).r;
         vec2 ug = w / ${TILE.grass.toFixed(1)}, uc = w / ${TILE.walk.toFixed(1)};
         vec3 gc = texture2D(uGc, ug).rgb * (0.75 + 0.5 * texture2D(uGc, ug * 0.071 + 0.3).g / 0.32);
         vec3 cc = texture2D(uCc, uc).rgb * (0.86 + 0.28 * texture2D(uCc, uc * 0.083 + 0.7).r / 0.45);
@@ -114,6 +159,7 @@ export function groundMaterial(mask) {
         /* slab joints every 1.5 m in the paved areas (Toronto sidewalks / plazas) */
         vec2 jw = fwidth(vGW.xz) + 1e-4; vec2 jj = abs(fract(vGW.xz / 1.5 + 0.5) - 0.5) * 1.5; float joint = 1.0 - min(smoothstep(0.0, 0.012 + jw.x, jj.x), smoothstep(0.0, 0.012 + jw.y, jj.y));
         cc *= 1.0 - 0.16 * joint * (1.0 - smoothstep(0.02, 0.1, max(jw.x, jw.y)));
+        cc = mix(cc, paveOld(cc, vGW.xz, max(jw.x, jw.y)), uOld);
         diffuseColor.rgb *= mix(gc, cc, gK);
         gNts = mix(texture2D(uGn, ug).xyz, texture2D(uCn, uc).xyz, gK) * 2.0 - 1.0;
         gRo = mix(0.75 + 0.25 * texture2D(uGa, ug).g, 0.8 + 0.2 * texture2D(uCa, uc).g, gK);
@@ -121,7 +167,7 @@ export function groundMaterial(mask) {
       .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = gRo;')
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
         { vec3 nw = normalize(vec3(gNts.x, gNts.z, -gNts.y)); normal = normalize((viewMatrix * vec4(nw, 0.0)).xyz); }`);
-    wetPatch(sh, 'mix(0.25, 0.8, gK)', '0.35 * gK'); // grass soaks it up; puddles only on the paving
+    wetPatch(sh, 'mix(0.25, 0.8, gK)', '0.35 * gK'); sh.fragmentShader = sh.fragmentShader.replace('/*PAVE*/', '').replace('void main() {', PAVE_GLSL + '\nvoid main() {'); // grass soaks it up; puddles only on the paving
   };
   return m;
 }
@@ -136,7 +182,11 @@ export function ribbonMaterial(set, opts = {}) {
     roughness: 0.93, metalness: 0, normalScale: new THREE.Vector2(1, 1), envMapIntensity: 0.12, // the env map is sky only: glossy wet ground would mirror bright sky where buildings stand
   }, opts));
   const wk = set === 'road' ? ['1.0', '1.0'] : set === 'walk' ? ['0.8', '0.3'] : ['0.25', '0.0'];
-  m.onBeforeCompile = sh => { if (set === 'road') roadDetail(sh); wetPatch(sh, wk[0], wk[1]); };
+  m.onBeforeCompile = sh => { if (set === 'road') roadDetail(sh); if (set === 'walk') sh.fragmentShader = sh.fragmentShader.replace('#include <emissivemap_fragment>', `{
+      vec2 jw = fwidth(vWw.xz) + 1e-4; float px = max(jw.x, jw.y); vec2 jj = abs(fract(vWw.xz / 1.5 + 0.5) - 0.5) * 1.5; float joint = 1.0 - min(smoothstep(0.0, 0.014 + jw.x, jj.x), smoothstep(0.0, 0.014 + jw.y, jj.y));
+      diffuseColor.rgb *= 1.0 - 0.4 * joint * (1.0 - smoothstep(0.02, 0.1, px)); diffuseColor.rgb = mix(diffuseColor.rgb, paveOld(diffuseColor.rgb, vWw.xz, px), uOld); }
+      #include <emissivemap_fragment>`);
+    wetPatch(sh, wk[0], wk[1]); if (set === 'walk') sh.fragmentShader = sh.fragmentShader.replace('void main() {', PAVE_GLSL + '\nvoid main() {'); };
   m.customProgramCacheKey = () => 'wet' + set;
   return m;
 }
@@ -160,7 +210,12 @@ function roadDetail(sh) {
       float stain = smoothstep(0.64, 0.82, rdN(wp / 2.3)) * smoothstep(0.45, 0.7, rdN(wp / 11.0 + 7.0));
       vec2 mc = floor(wp / 31.0), mcc = (mc + 0.25 + 0.5 * rdH2(mc + 11.0)) * 31.0; float md = length(wp - mcc), hasM = step(0.45, rdH(mc + 21.0));
       float man = hasM * (1.0 - smoothstep(0.33, 0.335 + fw, md)), ring = hasM * smoothstep(0.29, 0.295 + fw, md) * (1.0 - smoothstep(0.31, 0.315 + fw, md));
-      diffuseColor.rgb *= mix(1.0, 0.8, patchP) * (1.0 - 0.5 * stain);
+      /* old surface: the scan from above over 30 m, twice at different sizes so it never visibly repeats; polished
+         wheel paths, a dark oily strip down each lane, silt along the kerb */
+      float o1 = texture2D(uWear, wp / 30.0).r, o2 = texture2D(uWear, wp.yx / 47.0 + 0.31).r, bl = texture2D(uWear, wp / 9.0).g; float old = (0.35 + 1.3 * o1) * (0.55 + 0.9 * o2);
+      diffuseColor.rgb *= mix(1.0, old, uOld); diffuseColor.rgb *= 1.0 - gTrk.r * 0.24; diffuseColor.rgb *= 1.0 - gTrk.b * (0.2 + 0.45 * smoothstep(0.3, 0.7, bl));
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.07, 0.062, 0.052), gTrk.g * (0.3 + 0.4 * bl)); roughnessFactor = mix(roughnessFactor, 0.7, gTrk.r * 0.6);
+      diffuseColor.rgb *= mix(1.0, 0.72, patchP) * (1.0 - 0.5 * stain);
       diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.016), crack * 0.85);
       float grid = step(0.5, fract((wp.x + wp.y) * 7.0)) * step(0.5, fract((wp.x - wp.y) * 7.0));
       diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.045, 0.042, 0.04) * (0.75 + 0.5 * grid) * (1.0 - 0.6 * ring), man);

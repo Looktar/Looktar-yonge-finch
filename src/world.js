@@ -7,7 +7,7 @@ import { X } from './data_x.js';
 import { buildCity } from './buildings.js';
 import { buildTrees, mergeTrees, lidarTrees } from './trees.js';
 import { SUN } from './fx.js';
-import { groundMaterial, ribbonMaterial, tex as tex2 } from './pbr.js';
+import { groundMaterial, ribbonMaterial, wornMaterial, WEAR } from './pbr.js';
 import { CARS, pickKind, buildCars } from './cars.js';
 import { buildGasStation } from './gas.js';
 import { placeClutter } from './clutter.js';
@@ -262,16 +262,16 @@ function buildRoads(roads, tex) {
   const grp = new THREE.Group();
   if (curb.pos.length) {
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(curb.pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(curb.uv, 2)); g.setAttribute('normal', new THREE.Float32BufferAttribute(curb.nrm, 3)); g.computeBoundingSphere();
-    const cm = new THREE.MeshStandardMaterial({ color: 0x86837e, roughness: 0.92, side: THREE.DoubleSide });
+    const cm = wornMaterial({ color: 0x86837e, roughness: 0.92, side: THREE.DoubleSide });
     const me = new THREE.Mesh(g, cm); me.matrixAutoUpdate = false; me.receiveShadow = true; grp.add(me);
-    const gm = new THREE.MeshStandardMaterial({ color: 0x8e8c88, roughness: 0.95, polygonOffset: true, polygonOffsetFactor: -5 });
+    const gm = wornMaterial({ color: 0x7c7973, roughness: 0.95, polygonOffset: true, polygonOffsetFactor: -5 });
     const gg = geomFrom(gutter); const gme = new THREE.Mesh(gg, gm); gme.matrixAutoUpdate = false; gme.receiveShadow = true; grp.add(gme);
   }
   const roadMat = ribbonMaterial('road', { color: 0x9a9a9a });
   const walkMat = ribbonMaterial('walk', { color: 0xfffcf6 });
-  const lineMat = new THREE.MeshStandardMaterial({ color: 0xa8a8a0, roughness: 0.6, envMapIntensity: 0.6 });
-  const yelMat = new THREE.MeshStandardMaterial({ color: 0xb08a22, roughness: 0.6, envMapIntensity: 0.6 });
-  const dashMat = new THREE.MeshStandardMaterial({ color: 0xa8a8a0, roughness: 0.6, alphaMap: tex.dash, alphaTest: 0.5, envMapIntensity: 0.6 });
+  const lineMat = wornMaterial({ color: 0xa8a8a0, roughness: 0.6, envMapIntensity: 0.6 }, true);
+  const yelMat = wornMaterial({ color: 0xb08a22, roughness: 0.6, envMapIntensity: 0.6 }, true);
+  const dashMat = wornMaterial({ color: 0xa8a8a0, roughness: 0.6, alphaMap: tex.dash, alphaTest: 0.5, envMapIntensity: 0.6 }, true);
   const mk = (o, m, ro) => { if (!o.pos.length) return; const me = new THREE.Mesh(geomFrom(o), m); me.renderOrder = ro; me.matrixAutoUpdate = false; grp.add(me); };
   for (const m of [roadMat, walkMat, lineMat, yelMat, dashMat]) { m.polygonOffset = true; }
   walkMat.polygonOffsetFactor = -1; roadMat.polygonOffsetFactor = -2; lineMat.polygonOffsetFactor = yelMat.polygonOffsetFactor = dashMat.polygonOffsetFactor = -4;
@@ -283,7 +283,7 @@ function buildRoads(roads, tex) {
     g.fillRect(89, 250, 14, 262); g.beginPath(); g.moveTo(103, 264); g.quadraticCurveTo(103, 170, 86, 150); g.lineTo(96, 140); g.quadraticCurveTo(117, 170, 117, 264); g.fill();
     g.beginPath(); g.moveTo(72, 108); g.lineTo(104, 120); g.lineTo(84, 160); g.closePath(); g.fill();
     const t = new THREE.CanvasTexture(c); t.anisotropy = 8;
-    const am = new THREE.MeshStandardMaterial({ color: 0xa8a8a0, roughness: 0.6, alphaMap: t, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4 });
+    const am = wornMaterial({ color: 0xa8a8a0, roughness: 0.6, alphaMap: t, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4 }, true);
     mk(arrows, am, 3);
   }
   return { grp, roadMat, walkMat };
@@ -305,6 +305,23 @@ function pavedMask(roads, bl) {
   const c2 = document.createElement('canvas'); c2.width = c2.height = S; const g2 = c2.getContext('2d'); g2.filter = 'blur(1.5px)'; g2.drawImage(c, 0, 0);
   const t = new THREE.CanvasTexture(c2); t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping; t.colorSpace = THREE.NoColorSpace; t.flipY = false;
   return { tex: t, x0: -EXT, z0: -EXT, size: EXT * 2 };
+}
+
+// where wheels, water and drips have marked the ground (see WEAR in pbr.js): R wheel paths, G silt along kerbs, walls
+// and parked cars, B oil dripped down the middle of each lane; about 0.4 m per pixel, softened
+function wearMap(roads, bl, small) {
+  const S = small ? 1024 : 2048, H = 400, cx = PLAY_C[0], cz = PLAY_C[1], k = S / (2 * H), c = document.createElement('canvas'); c.width = c.height = S; const g = c.getContext('2d');
+  g.fillStyle = '#000'; g.fillRect(0, 0, S, S); g.globalCompositeOperation = 'lighter'; g.lineCap = 'butt'; g.lineJoin = 'round';
+  const line = (p, off, w, col) => { g.strokeStyle = col; g.lineWidth = w * k; g.beginPath(); p.forEach((q, i) => { const a = p[Math.max(0, i - 1)], b = p[Math.min(p.length - 1, i + 1)], l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1; const x = (q[0] - (b[1] - a[1]) / l * off - cx + H) * k, y = (q[1] + (b[0] - a[0]) / l * off - cz + H) * k; i ? g.lineTo(x, y) : g.moveTo(x, y); }); g.stroke(); };
+  for (const r of roads) {
+    if (!r.w || r.t === 'ser') continue; const art = r.t === 'pri' || r.t === 'sec', n = Math.max(1, art || r.t === 'ter' ? (r.lanes || (r.oneway ? 2 : 4)) : 2), lw = r.w / n;
+    for (let i = 0; i < n; i++) { const o = -r.w / 2 + (i + 0.5) * lw; for (const s of [-0.82, 0.82]) line(r.p, o + s, 0.62, art ? 'rgb(150,0,0)' : 'rgb(100,0,0)'); line(r.p, o, 0.6, art ? 'rgb(0,0,130)' : 'rgb(0,0,70)'); }
+    for (const s of [-1, 1]) { line(r.p, s * (r.w / 2 - 0.3), 0.9, 'rgb(0,110,0)'); line(r.p, s * (r.w / 2 + 0.3), 1.6, 'rgb(0,60,0)'); }
+  }
+  g.strokeStyle = 'rgb(0,95,0)'; for (const b of bl) { if (b.mh > 1) continue; for (const w of [1.2, 3]) { g.lineWidth = w * k; g.beginPath(); b.p.forEach((q, i) => { const x = (q[0] - cx + H) * k, y = (q[1] - cz + H) * k; i ? g.lineTo(x, y) : g.moveTo(x, y); }); g.closePath(); g.stroke(); } }
+  const c2 = document.createElement('canvas'); c2.width = c2.height = S; const g2 = c2.getContext('2d'); g2.filter = 'blur(' + (small ? 0.4 : 0.8) + 'px)'; g2.drawImage(c, 0, 0);
+  const t = new THREE.CanvasTexture(c2); t.flipY = false; t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping; t.colorSpace = THREE.NoColorSpace; t.anisotropy = 4;
+  WEAR.uTrk.value = t; WEAR.uTrkO.value.set(cx - H, cz - H, 2 * H);
 }
 
 function buildGround(tex, roadMat, mask) {
@@ -354,6 +371,7 @@ export function buildWorld(scene, tex, quality) {
   const { grp: rg, roadMat, walkMat } = buildRoads(roads, tex); scene.add(rg);
   const city = buildCity(roads, col); scene.add(city.grp);
   const bl = city.list, bmat = city.mat;
+  wearMap(roads, bl, quality.small);
   const ground = buildGround(tex, roadMat, pavedMask(roads, bl)); scene.add(ground);
   const r = rng(2024);
 
