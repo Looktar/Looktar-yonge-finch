@@ -8,7 +8,7 @@ import { SMAAPass } from 'three/examples/jsm/postprocessing/SMAAPass.js';
 import { N8AOPass } from 'n8ao';
 import { Reflector } from 'three/examples/jsm/objects/Reflector.js';
 import { WET } from './pbr.js';
-import { makeFinalPass } from './post.js';
+import { makeFinalPass, LOOK } from './post.js';
 import { Feel, TUNE as FEEL } from './feel.js';
 import { buildWorld, makeTextures, EXT, CELL, GN, PLAY_C, PLAY_R, START, rng } from './world.js';
 import { Particles, makeSky, Sfx, SUN } from './fx.js';
@@ -104,7 +104,7 @@ const scene = new THREE.Scene();
 scene.fog = new THREE.FogExp2(0x7f8386, 0.0009);
 const camera = new THREE.PerspectiveCamera(72, innerWidth / innerHeight, 0.05, 700);
 camera.rotation.order = 'YXZ'; scene.add(camera);
-const sky = makeSky(); scene.add(sky);
+const sky = makeSky(0.72); scene.add(sky);
 
 const tex = makeTextures();
 const W = buildWorld(scene, tex, Q);
@@ -132,7 +132,7 @@ scene.add(mirror);
   const gnd = new THREE.Mesh(new THREE.CircleGeometry(80, 24).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0x4a4542 })); gnd.position.y = -3; es.add(gnd);
   const r = rng(5); const bg = new THREE.BoxGeometry(1, 1, 1);
   for (let i = 0; i < 26; i++) { const a = r() * Math.PI * 2, d = 45 + r() * 25, h = 4 + r() * 10; const m = new THREE.Mesh(bg, new THREE.MeshBasicMaterial({ color: new THREE.Color(0.16 + r() * 0.12, 0.15 + r() * 0.1, 0.15 + r() * 0.1) })); m.position.set(Math.cos(a) * d, h / 2 - 3, Math.sin(a) * d); m.scale.set(8 + r() * 10, h, 8 + r() * 10); m.lookAt(0, m.position.y, 0); es.add(m); }
-  const pm = new THREE.PMREMGenerator(renderer); scene.environment = pm.fromScene(es, 0.015, 0.1, 400).texture; scene.environmentIntensity = 0.48;
+  const pm = new THREE.PMREMGenerator(renderer); scene.environment = pm.fromScene(es, 0.015, 0.1, 400).texture; scene.environmentIntensity = 0.8;
   // self-test: a chrome ball lit only by the environment must not come out black. Some GPUs (Apple) have produced
   // NaN texels in the map, which turns every PBR surface black; drop the map rather than ship a black city
   const ts = new THREE.Scene(); ts.environment = scene.environment;
@@ -145,8 +145,8 @@ scene.add(mirror);
   if (!envOk) { console.warn('environment map self-test failed (' + black + '/' + n + ' black), environment lighting off'); scene.environment = null; }
 }
 
-const hemi = new THREE.HemisphereLight(0x93a3bc, 0x35302b, 1.2); /* lower fill, stronger sun than before: more contrast without crushing the shade */ scene.add(hemi);
-// low sun in the WSW, as at a late-November sunset over Yonge & Finch
+const hemi = new THREE.HemisphereLight(0x93a3bc, 0x3d3833, 2.2); /* with the sky map this is about what an open dusk sky really gives a shaded wall: a quarter of the sky's own brightness */ scene.add(hemi);
+// low sun in the WSW, as on an early-autumn evening over Yonge & Finch
 const sun = new THREE.DirectionalLight(0xffb070, 9.3); scene.add(sun); scene.add(sun.target);
 sun.castShadow = Q.shadow > 0; sun.shadow.mapSize.set(Q.shadow || 1024, Q.shadow || 1024);
 { const c = sun.shadow.camera; c.left = -130; c.right = 130; c.top = 70; c.bottom = -70; c.near = 1; c.far = 1200; sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.06; }
@@ -187,9 +187,9 @@ const aoPass = new N8AOPass(scene, camera, innerWidth, innerHeight);
 Object.assign(aoPass.configuration, { aoRadius: 2.2, distanceFalloff: 1.0, intensity: 2.6, color: new THREE.Color(0x0b0d16), gammaCorrection: false, halfRes: true, screenSpaceRadius: false });
 aoPass.setQualityMode('Medium'); composer.addPass(aoPass);
 // a stray NaN / Inf from any shader on some GPUs would be smeared over the whole frame by bloom (black screen):
-// scrub them right after the scene render
+// scrub them right after the scene render (and cap fireflies: one pixel of 29,000 used to white out half the frame)
 const sanitize = new ShaderPass({ uniforms: { tDiffuse: { value: null } }, vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-  fragmentShader: 'uniform sampler2D tDiffuse; varying vec2 vUv; float fin(float x){ return ((floatBitsToUint(x) & 0x7f800000u) == 0x7f800000u) ? 0.0 : clamp(x, 0.0, 3e4); } void main(){ vec3 c = texture2D(tDiffuse, vUv).rgb; gl_FragColor = vec4(fin(c.r), fin(c.g), fin(c.b), 1.0); }' });
+  fragmentShader: 'uniform sampler2D tDiffuse; varying vec2 vUv; float fin(float x){ return ((floatBitsToUint(x) & 0x7f800000u) == 0x7f800000u) ? 0.0 : clamp(x, 0.0, 60.0); } void main(){ vec3 c = texture2D(tDiffuse, vUv).rgb; gl_FragColor = vec4(fin(c.r), fin(c.g), fin(c.b), 1.0); }' });
 composer.addPass(sanitize);
 let vmPass = null; // added once vmScene exists
 vmPass = new RenderPass(vmScene, vmCam); vmPass.clear = false; vmPass.clearDepth = true; composer.addPass(vmPass);
@@ -758,4 +758,4 @@ if (HS === 'debug' || HS === 'diag' || QS.has('debug')) {
   window.__diag = diag;
   if (HS === 'diag') setTimeout(runD, 4000);
 }
-window.__yf = { Raycaster: THREE.Raycaster, spawnZombie, input: touchApi, S, player, zombies, camera, W, fire, update, renderer, scene, sun, bloom, composer, placeSun, tick: () => frameNo++, mirror, WET, finalPass, vmScene, vmCam, vmRoot };
+window.__yf = { Raycaster: THREE.Raycaster, spawnZombie, input: touchApi, S, player, zombies, camera, W, fire, update, renderer, scene, sun, bloom, composer, placeSun, tick: () => frameNo++, mirror, WET, finalPass, LOOK, vmScene, vmCam, vmRoot };

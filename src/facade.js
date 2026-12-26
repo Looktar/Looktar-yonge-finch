@@ -65,11 +65,12 @@ export function kitMaterial(WA) {
           float st = kn(vec2(vKP.z * 2.3, vKW.y * 0.09)), br = kn(vec2(vKP.z * 0.11, vKW.y * 0.13) + 4.0);
           c *= 1.0 - 0.2 * smoothstep(0.52, 0.9, st) - 0.1 * br;
         }
-        c *= mix(0.35, 1.0, vKP.y); /* baked occlusion also darkens direct light in the deepest corners */
+        c *= mix(0.62, 1.0, vKP.y); /* baked occlusion also darkens direct light in the deepest corners */
         diffuseColor.rgb = c; }`)
       .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = vKP.x > 1.5 && vKP.x < 2.5 ? 0.16 : vKP.x > 0.5 && vKP.x < 1.5 ? 0.42 : 0.84;')
       .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nmetalnessFactor = vKP.x > 0.5 && vKP.x < 1.5 ? 0.35 : vKP.x > 1.5 && vKP.x < 2.5 ? 0.25 : 0.0;')
-      .replace('#include <aomap_fragment>', '#include <aomap_fragment>\nreflectedLight.indirectDiffuse *= mix(0.3, 1.0, vKP.y); reflectedLight.indirectSpecular *= mix(0.2, 1.0, vKP.y);');
+      .replace('#include <opaque_fragment>', 'outgoingLight *= min(1.0, 4.0 / max(max(outgoingLight.r, max(outgoingLight.g, outgoingLight.b)), 1e-4)); /* one runaway specular pixel becomes a glow over half the frame */\n#include <opaque_fragment>')
+      .replace('#include <aomap_fragment>', '#include <aomap_fragment>\nreflectedLight.indirectDiffuse *= mix(0.45, 1.0, vKP.y); reflectedLight.indirectSpecular *= mix(0.25, 1.0, vKP.y);');
   };
   return m;
 }
@@ -85,25 +86,33 @@ export class FacadeSet {
   build() {
     const root = new THREE.Group(); root.name = 'facade'; this.sets = [];
     const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), p = new THREE.Vector3(), s = new THREE.Vector3();
+    const mesh = (name, lod, L) => {
+      const n = L.length, M = new Float32Array(n * 16), W = new Float32Array(n * 3), F = new Float32Array(n * 3), A = new Float32Array(n * 3), S = new Float32Array(n * 3), T = new Float32Array(n * 2);
+      L.forEach((e, i) => {
+        m4.compose(p.set(e[0], e[1], e[2]), q.setFromAxisAngle(up, e[3]), s.set(e[4], e[5], e[6])).toArray(M, i * 16);
+        const k = e[7]; k.wall.toArray(W, i * 3); k.frame.toArray(F, i * 3); k.acc.toArray(A, i * 3); k.slab.toArray(S, i * 3); T[i * 2] = k.layer;
+      });
+      const g0 = moduleGeometry(name, lod), g = new THREE.BufferGeometry(), at = (a, k) => new THREE.InstancedBufferAttribute(a, k); g.setIndex(g0.index); for (const k in g0.attributes) g.setAttribute(k, g0.attributes[k]);
+      g.setAttribute('iFrame', at(F, 3)); g.setAttribute('iAcc', at(A, 3)); g.setAttribute('iSlab', at(S, 3)); g.setAttribute('iTex', at(T, 2));
+      const im = new THREE.InstancedMesh(g, this.mat, 0); im.instanceMatrix = at(M, 16); im.instanceColor = at(W, 3); im.count = n;
+      im.receiveShadow = true; im.castShadow = false; im.computeBoundingSphere(); im.matrixAutoUpdate = false; return im;
+    };
+    // near: one group per building. far: all buildings of a map quarter share one mesh per module (few draw calls);
+    // the range of a building shown in detail is collapsed there
+    const far = new Map();
     for (const { b, mods } of this.list) {
-      const hi = new THREE.Group(), lo = new THREE.Group();
-      for (const [name, L] of mods) {
-        const mats = new THREE.InstancedBufferAttribute(new Float32Array(L.length * 16), 16), F = new Float32Array(L.length * 3), A = new Float32Array(L.length * 3), S = new Float32Array(L.length * 3), T = new Float32Array(L.length * 2), W = new Float32Array(L.length * 3);
-        L.forEach((e, i) => {
-          m4.compose(p.set(e[0], e[1], e[2]), q.setFromAxisAngle(up, e[3]), s.set(e[4], e[5], e[6])); m4.toArray(mats.array, i * 16);
-          const k = e[7]; k.wall.toArray(W, i * 3); k.frame.toArray(F, i * 3); k.acc.toArray(A, i * 3); k.slab.toArray(S, i * 3); T[i * 2] = k.layer;
-        });
-        const at = { iFrame: new THREE.InstancedBufferAttribute(F, 3), iAcc: new THREE.InstancedBufferAttribute(A, 3), iSlab: new THREE.InstancedBufferAttribute(S, 3), iTex: new THREE.InstancedBufferAttribute(T, 2) }, wall = new THREE.InstancedBufferAttribute(W, 3);
-        for (const [grp, lod] of [[hi, 'hi'], [lo, 'lo']]) {
-          const g0 = moduleGeometry(name, lod), g = new THREE.BufferGeometry(); g.setIndex(g0.index); for (const k in g0.attributes) g.setAttribute(k, g0.attributes[k]); for (const k in at) g.setAttribute(k, at[k]);
-          const im = new THREE.InstancedMesh(g, this.mat, 0); im.instanceMatrix = mats; im.instanceColor = wall; im.count = L.length; // both LODs share the instance buffers
-          im.receiveShadow = true; im.castShadow = false; im.computeBoundingSphere(); im.matrixAutoUpdate = false; grp.add(im);
-        }
-      }
-      hi.visible = false; root.add(hi, lo); this.sets.push({ hi, lo, x: b.c[0], z: b.c[1], r: Math.sqrt(b.A) * 0.6 });
+      const hi = new THREE.Group(), set = { hi, x: b.c[0], z: b.c[1], r: Math.sqrt(b.A) * 0.6, lo: [] }, quarter = (b.c[0] > 0 ? 1 : 0) + (b.c[1] > 92 ? 2 : 0);
+      for (const [name, L] of mods) { hi.add(mesh(name, 'hi', L)); const k = name + quarter; if (!far.has(k)) far.set(k, { name, L: [] }); const f = far.get(k); set.lo.push({ f, at: f.L.length, n: L.length }); f.L.push(...L); }
+      hi.visible = false; root.add(hi); this.sets.push(set);
     }
+    for (const f of far.values()) { f.im = mesh(f.name, 'lo', f.L); f.full = f.im.instanceMatrix.array.slice(); root.add(f.im); }
     return root;
   }
   // called every ~0.5 s with the player position
-  update(px, pz, near = 120) { for (const s of this.sets) { const d = Math.hypot(s.x - px, s.z - pz) - s.r, on = d < (s.hi.visible ? near + 12 : near); s.hi.visible = on; s.lo.visible = !on; } }
+  update(px, pz, near = 120) {
+    for (const s of this.sets) {
+      const d = Math.hypot(s.x - px, s.z - pz) - s.r, on = d < (s.hi.visible ? near + 12 : near); if (on === s.hi.visible) continue; s.hi.visible = on;
+      for (const { f, at, n } of s.lo) { const A = f.im.instanceMatrix; if (on) A.array.fill(0, at * 16, (at + n) * 16); else A.array.set(f.full.subarray(at * 16, (at + n) * 16), at * 16); A.needsUpdate = true; }
+    }
+  }
 }

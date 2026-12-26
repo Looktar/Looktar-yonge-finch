@@ -5,7 +5,7 @@
 import * as THREE from 'three';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 
-export const LOOK = { agx: 0.25, pow: 1.18, sat: 1.02, ca: 0.0013, sharpen: 0.3, grain: 0.02, vignette: 0.3, shafts: 0.6, streak: 0.05, key: 0.135, minExp: 0.6, maxExp: 1.55, tau: 1.5 };
+export const LOOK = { agx: 0.3, pow: 1.1, sat: 1.08, ca: 0.0005, sharpen: 0.2, grain: 0.02, vignette: 0.3, shafts: 0.6, streak: 0.05, key: 0.16, minExp: 0.6, maxExp: 2.0, tau: 1.5 };
 
 export function makeFinalPass() {
   const pass = new ShaderPass({
@@ -69,12 +69,13 @@ export function makeFinalPass() {
   const sv = new THREE.Vector3();
   pass.update = (renderer, readTex, dt, camera, sunDir) => {
     const U = pass.uniforms; U.uTime.value += dt;
-    if (auto && (n++ % 15) === 0 && readTex) {
+    const snap = pass.snap; pass.snap = false;
+    if (auto && (snap || (n++ % 15) === 0) && readTex) {
       copy.uniforms.t.value = readTex; const prev = renderer.getRenderTarget(); renderer.setRenderTarget(small); renderer.render(qs, qc); renderer.readRenderTargetPixels(small, 0, 0, 16, 16, buf); renderer.setRenderTarget(prev);
       let s = 0; for (let i = 0; i < buf.length; i += 4) { const l = (0.2126 * buf[i] + 0.7152 * buf[i + 1] + 0.0722 * buf[i + 2]) / 255 * 8; s += Math.log(1e-4 + Math.max(0, l)); }
       pass.avg = Math.exp(s / 256);
     }
-    if (pass.avg > 1e-3 && isFinite(pass.avg)) { const target = THREE.MathUtils.clamp(LOOK.key / pass.avg, LOOK.minExp, LOOK.maxExp); exp += (target - exp) * (1 - Math.exp(-dt / LOOK.tau)); }
+    if (pass.avg > 1e-3 && isFinite(pass.avg)) { const target = THREE.MathUtils.clamp(LOOK.key / pass.avg, LOOK.minExp, LOOK.maxExp); exp += (target - exp) * (snap ? 1 : 1 - Math.exp(-dt / LOOK.tau)); }
     if (!isFinite(exp)) exp = 1;
     U.toneMappingExposure.value = exp;
     // sun position on screen (z = visibility)
@@ -82,6 +83,7 @@ export function makeFinalPass() {
     const vis = sv.z < 1 ? THREE.MathUtils.clamp(1.4 - Math.max(Math.abs(sv.x), Math.abs(sv.y)) * 0.8, 0, 1) : 0;
     U.uSun.value.set(sv.x * 0.5 + 0.5, sv.y * 0.5 + 0.5, vis);
   };
+  // pass.snap = true: the next frame measures and adopts its exposure at once (screenshots, start of a run)
   pass.setAuto = v => { auto = v; if (!v) exp = 1; };
   pass.setSize = (w, h) => pass.uniforms.uTexel.value.set(1 / w, 1 / h);
   return pass;

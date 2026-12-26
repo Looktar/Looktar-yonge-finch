@@ -5,8 +5,10 @@ import { R } from './data_r.js';
 import { A, N } from './data_a.js';
 import { X } from './data_x.js';
 import { buildCity } from './buildings.js';
+import { buildTrees, mergeTrees, lidarTrees } from './trees.js';
+import { SUN } from './fx.js';
 import { groundMaterial, ribbonMaterial, tex as tex2 } from './pbr.js';
-import { carGeoms, carPaint } from './cars.js';
+import { carGeoms, carPaint, clusterLOD } from './cars.js';
 import { buildGasStation } from './gas.js';
 import { placeClutter } from './clutter.js';
 import { wheelKit, wheelKitLow, lampKit, LAMP_LENS, signalKit, SIGNAL_LENSES } from './props.js';
@@ -333,64 +335,6 @@ function buildGround(tex, roadMat, mask) {
 }
 
 // ---------- props ----------
-// a spruce branch seen from above: a central twig with needles angled forward, on a transparent card
-function needleTexture() {
-  const c = document.createElement('canvas'); c.width = 256; c.height = 128; const g = c.getContext('2d'); const r = rng(91); g.lineCap = 'round';
-  const twig = (x0, y0, x1, y1, n, len) => { g.strokeStyle = '#ffffff'; g.lineWidth = 2; g.beginPath(); g.moveTo(x0, y0); g.lineTo(x1, y1); g.stroke(); g.lineWidth = 1.2;
-    for (let i = 0; i < n; i++) { const t = i / n, x = x0 + (x1 - x0) * t, y = y0 + (y1 - y0) * t, a = Math.atan2(y1 - y0, x1 - x0); for (const s of [1, -1]) { const b = a + s * (0.7 + r() * 0.3), l = len * (1 - 0.6 * t) * (0.7 + r() * 0.6); g.beginPath(); g.moveTo(x, y); g.lineTo(x + Math.cos(b) * l, y + Math.sin(b) * l); g.stroke(); } } };
-  twig(4, 64, 250, 64, 90, 16);
-  for (let k = 0; k < 7; k++) { const x = 30 + k * 30, s = k % 2 ? 1 : -1; twig(x, 64, x + 45, 64 + s * (28 + r() * 20), 22, 9); }
-  const t = new THREE.CanvasTexture(c); t.anisotropy = 4; return t;
-}
-// fractal twig silhouette on a transparent card (drawn once): fine branches fanning up from the bottom centre
-function twigTexture() {
-  const c = document.createElement('canvas'); c.width = c.height = 256; const g = c.getContext('2d'); const r = rng(77);
-  g.strokeStyle = '#ffffff'; g.lineCap = 'round';
-  const br = (x, y, a, len, w, d) => { if (d === 0 || len < 3) return; const x2 = x + Math.cos(a) * len, y2 = y - Math.sin(a) * len; g.lineWidth = w; g.beginPath(); g.moveTo(x, y); g.quadraticCurveTo((x + x2) / 2 + (r() - 0.5) * len * 0.3, (y + y2) / 2, x2, y2); g.stroke();
-    const n = 2 + Math.floor(r() * 2); for (let i = 0; i < n; i++) br(x + (x2 - x) * (0.4 + 0.6 * r()), y + (y2 - y) * (0.4 + 0.6 * r()), a + (r() - 0.5) * 1.3, len * (0.55 + r() * 0.2), Math.max(0.6, w * 0.62), d - 1); };
-  for (let k = 0; k < 5; k++) br(128 + (r() - 0.5) * 40, 250, Math.PI / 2 + (r() - 0.5) * 1.1, 70 + r() * 30, 2.2, 6);
-  const t = new THREE.CanvasTexture(c); t.anisotropy = 4; return t;
-}
-function treeGeoms() {
-  const bark = [];
-  const mk = (r0, r1, h, x, y, z, rx, rz) => { const g = new THREE.CylinderGeometry(r1, r0, h, 5, 1); g.translate(0, h / 2, 0); g.rotateX(rx); g.rotateZ(rz); g.translate(x, y, z); return g; };
-  // bare late-November street trees (maple / honey locust / linden): recursive limbs that taper, fork and droop
-  const variants = []; const up = new THREE.Vector3(0, 1, 0), qq = new THREE.Quaternion();
-  const seg = (a, b, r0, r1, sides) => { const d = new THREE.Vector3().subVectors(b, a); const L = d.length(); const g = new THREE.CylinderGeometry(r1, r0, L, sides, 1, true); g.translate(0, L / 2, 0); qq.setFromUnitVectors(up, d.normalize()); g.applyQuaternion(qq); g.translate(a.x, a.y, a.z); return g.toNonIndexed(); };
-  const twigs = [];
-  for (let v = 0; v < 4; v++) {
-    const r = rng(500 + v); const parts = [], cards = [];
-    // a crossed pair of alpha-tested twig cards at each fine-twig end: the hazy crown of a bare tree
-    const card = (at, dir) => { const sz = 1.1 + r() * 0.7; for (const rot of [0, Math.PI / 2]) { const g = new THREE.PlaneGeometry(sz, sz); g.translate(0, sz * 0.42, 0); g.rotateY(rot + r()); qq.setFromUnitVectors(up, dir.clone().lerp(up, 0.4).normalize()); g.applyQuaternion(qq); g.translate(at.x, at.y, at.z); cards.push(g); } };
-    const grow = (a, dir, len, rad, depth) => {
-      // two slightly bent segments per limb
-      const mid = a.clone().addScaledVector(dir, len * 0.5); const bend = dir.clone().add(new THREE.Vector3(r() - 0.5, (r() - 0.5) * 0.3, r() - 0.5).multiplyScalar(0.35)).normalize();
-      const end = mid.clone().addScaledVector(bend, len * 0.5);
-      parts.push(seg(a, mid, rad, rad * 0.82, depth > 1 ? 5 : 3), seg(mid, end, rad * 0.82, rad * 0.62, depth > 1 ? 5 : 3));
-      if (depth === 0) { card(mid, bend); return; }
-      const n = depth === 3 ? 4 + Math.floor(r() * 2) : 2 + Math.floor(r() * 2);
-      for (let i = 0; i < n; i++) {
-        const t = depth === 3 ? 0.55 + 0.45 * i / n : 0.45 + r() * 0.55; const at = a.clone().lerp(end, t);
-        const az = (i / n + r() * 0.3) * Math.PI * 2, spread = depth === 3 ? 0.55 + r() * 0.35 : 0.45 + r() * 0.5;
-        const nd = bend.clone().multiplyScalar(Math.cos(spread)).add(new THREE.Vector3(Math.cos(az), 0, Math.sin(az)).multiplyScalar(Math.sin(spread)));
-        if (depth <= 1) nd.y -= 0.15 + r() * 0.2; // fine twigs droop
-        grow(at, nd.normalize(), len * (0.55 + r() * 0.2), rad * 0.5, depth - 1);
-      }
-    };
-    const h0 = 2.2 + r() * 0.8;
-    grow(new THREE.Vector3(0, 0, 0), new THREE.Vector3((r() - 0.5) * 0.08, 1, (r() - 0.5) * 0.08).normalize(), h0 * 1.6, 0.2 + r() * 0.05, 3);
-    variants.push(mergeGeometries(parts)); twigs.push(mergeGeometries(cards));
-  }
-  // conifer: dark inner core plus tiers of drooping needle-branch cards (alpha), so the silhouette is ragged
-  const evCore = [new THREE.CylinderGeometry(0.12, 0.16, 1.4, 5).translate(0, 0.7, 0), new THREE.ConeGeometry(1.35, 2.8, 7).translate(0, 2.4, 0), new THREE.ConeGeometry(1.0, 2.4, 7).translate(0, 3.7, 0), new THREE.ConeGeometry(0.6, 1.8, 7).translate(0, 4.9, 0)];
-  const ever = mergeGeometries(evCore.map(g => g.toNonIndexed()));
-  const evCards = []; { const r = rng(808);
-    for (let t = 0; t < 7; t++) { const y = 1.75 + t * 0.56, rad = 2.0 * (1 - t / 7.5) + 0.25, n = 7 - Math.floor(t / 2);
-      for (let k = 0; k < n; k++) { const a = (k / n + r() * 0.15 + t * 0.37) * Math.PI * 2; const g = new THREE.PlaneGeometry(rad * 1.25, rad * 0.75); g.translate(rad * 0.55, -rad * 0.12, 0); g.rotateZ(-0.35 - r() * 0.2); g.rotateX((r() - 0.5) * 0.6); g.rotateY(a); g.translate(0, y, 0); evCards.push(g); } } }
-  const everCards = mergeGeometries(evCards);
-  return { variants, ever, everCards, twigs, twigTex: twigTexture(), needleTex: needleTexture() };
-}
-
 const placeRng = rng(4242);
 function placeAlong(roads, step, offsetFn, filter, cb) {
   for (const r of roads) {
@@ -576,7 +520,7 @@ export function buildWorld(scene, tex, quality) {
   cars.forEach(c => { const k = r(); c.kind = k < 0.45 ? 0 : k < 0.8 ? 1 : 2; });
   const wheelM = []; // wheel instance matrices, built per car below; the wheel itself is a Kit (props.js)
   const plateMat = new THREE.MeshStandardMaterial({ color: 0xf2f2ee, roughness: 0.4, map: (() => { const c = document.createElement('canvas'); c.width = 128; c.height = 32; const g = c.getContext('2d'); g.fillStyle = '#f4f4f0'; g.fillRect(0, 0, 128, 32); g.fillStyle = '#1d3f8a'; g.font = 'bold 20px Arial'; g.textAlign = 'center'; g.fillText('CDXT 418', 64, 23); g.font = '6px Arial'; g.fillText('ONTARIO', 64, 7); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t; })() });
-  const meshes = [];
+  const meshes = [], lodCars = [];
   const hz = cars.filter(c => c.haz && !c.burn).length;
   const hazI = []; // collected per kind so main.js can flash them through hazMat
   const cc = new THREE.Color(), wm = new THREE.Matrix4(), ws = new THREE.Vector3(), wq = new THREE.Quaternion(), wv = new THREE.Vector3();
@@ -598,50 +542,48 @@ export function buildWorld(scene, tex, quality) {
       col.addPoly([corner(-hw, -hl), corner(hw, -hl), corner(hw, hl), corner(-hw, hl)]);
     });
     tail.count = it; haz.count = ih; hazI.push(haz);
-    meshes.push(body, glass, trim, head, tail, haz, plate);
+    meshes.push(head, tail, haz, plate);
+    // body, glass and trim in two LODs: the far one keeps the silhouette with about a fifth of the triangles
+    const far = [[K.g.body, body.material, 0.2], [K.g.glass, glassMat, 0.26], [K.g.trim, trimMat, 0.2]].map(([g, mat, cell]) => new THREE.InstancedMesh(clusterLOD(g, cell), mat, n)), nearM = [body, glass, trim];
+    const M = mine.map((c, i) => { const m = new THREE.Matrix4(); body.getMatrixAt(i, m); return m; }), Cc = mine.map((c, i) => { const k = new THREE.Color(); body.getColorAt(i, k); return k; });
+    far[0].setColorAt(0, cc); meshes.push(...nearM, ...far); lodCars.push({ mine, M, Cc, nearM, far });
   });
   for (const m of meshes) { m.instanceMatrix.needsUpdate = true; if (m.instanceColor) m.instanceColor.needsUpdate = true; m.frustumCulled = false; m.castShadow = true; m.receiveShadow = true; scene.add(m); }
   // wheels in two LODs; updateCarLOD() moves each car's wheels between them as the player walks (every ~0.5 s)
   const wheelsNear = wheelKit(0.34).instancedMatrices(wheelM, 'wheels'), wheelsFar = wheelKitLow(0.34).instancedMatrices(wheelM, 'wheelsLow');
-  scene.add(wheelsNear, wheelsFar);
+  // beyond 85 m a wheel is a dark disc with a grey hub face
+  const dotG = mergeGeometries([[0.34, 0.2, 0x0c0c0d], [0.21, 0.212, 0x8d9296]].map(([R, w, c]) => { const g = new THREE.CylinderGeometry(R, R, w, 10); g.rotateZ(Math.PI / 2); const k = new THREE.Color(c), n = g.attributes.position.count, a = new Float32Array(n * 3); for (let i = 0; i < n; i++) k.toArray(a, i * 3); g.setAttribute('color', new THREE.BufferAttribute(a, 3)); return g; }));
+  const wheelsDot = new THREE.InstancedMesh(dotG, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.7 }), wheelM.length); wheelsDot.name = 'wheelsDot'; wheelsDot.frustumCulled = false;
+  scene.add(wheelsNear, wheelsFar, wheelsDot);
   const wheelPos = wheelM.map(m => [m.elements[12], m.elements[14]]);
   const updateCarLOD = (px, pz, near = 40) => {
-    let a = 0, b = 0; const n2 = near * near;
+    let a = 0, b = 0, d = 0; const n2 = near * near, f2 = 85 * 85;
     for (let i = 0; i < wheelM.length; i++) {
-      const d2 = (wheelPos[i][0] - px) ** 2 + (wheelPos[i][1] - pz) ** 2, grp = d2 < n2 ? wheelsNear : wheelsFar, k = d2 < n2 ? a++ : b++;
+      const d2 = (wheelPos[i][0] - px) ** 2 + (wheelPos[i][1] - pz) ** 2; if (d2 > f2) { wheelsDot.setMatrixAt(d++, wheelM[i]); continue; }
+      const grp = d2 < n2 ? wheelsNear : wheelsFar, k = d2 < n2 ? a++ : b++;
       for (const im of grp.children) im.setMatrixAt(k, wheelM[i]);
     }
     for (const im of wheelsNear.children) { im.count = a; im.instanceMatrix.needsUpdate = true; }
     for (const im of wheelsFar.children) { im.count = b; im.instanceMatrix.needsUpdate = true; }
+    wheelsDot.count = d; wheelsDot.instanceMatrix.needsUpdate = true;
+    for (const L of lodCars) {
+      let p = 0, q = 0; const c2 = (near + 8) ** 2;
+      L.mine.forEach((c, i) => { const isN = (c.x - px) ** 2 + (c.z - pz) ** 2 < c2, set = isN ? L.nearM : L.far, k = isN ? p++ : q++; for (const im of set) im.setMatrixAt(k, L.M[i]); set[0].setColorAt(k, L.Cc[i]); });
+      for (const [set, n] of [[L.nearM, p], [L.far, q]]) { for (const im of set) { im.count = n; im.instanceMatrix.needsUpdate = true; } set[0].instanceColor.needsUpdate = true; }
+    }
   };
   updateCarLOD(START[0], START[1]);
-  const updateLOD = (px, pz, near) => { updateCarLOD(px, pz); city.facade.update(px, pz, near); };
+  const updateLOD = (px, pz, near) => { updateCarLOD(px, pz); city.facade.update(px, pz, near); wood.update(px, pz); };
   void hz;
   const fires = cars.filter(c => c.burn).map(c => ({ x: c.x, z: c.z }));
 
-  // ---- trees: City of Toronto street trees (real) + OSM trees + yard fill (approximate) ----
-  const trees = []; let realTrees = 0;
-  const okTree = (x, z) => !col.isBlocked(x, z) && !onRoad(x, z) && Math.hypot(x - PLAY_C[0], z - PLAY_C[1]) < PLAY_R + 80;
-  for (const t of cityTrees(col, onRoad, r)) { if (onRoad(t[0], t[1])) continue; trees.push([t[0], t[1], 0.45 + Math.min(1.2, t[2] / 45), t[3]]); realTrees++; }
-  for (const f of N.split('\n').map(l => l.split('|')).filter(f => f[0] === 'tree')) { const x = +f[1] / 2, z = +f[2] / 2; if (okTree(x, z) && !trees.some(t => (t[0] - x) ** 2 + (t[1] - z) ** 2 < 4)) { trees.push([x, z, 0.9, 0]); realTrees++; } }
-  // private back-yard trees are not in any open dataset: fill a few, kept well away from streets
-  for (let i = 0; i < 3000 && trees.length < realTrees + 450; i++) {
-    const x = (r() - 0.5) * 900, z = (r() - 0.5) * 900; if (!okTree(x, z)) continue;
-    const ix = Math.floor((x + EXT) / CELL), iz = Math.floor((z + EXT) / CELL); let bnear = false, rnear = false;
-    for (let ox = -5; ox <= 5; ox++) for (let oz = -5; oz <= 5; oz++) { const k = (ix + ox) + (iz + oz) * GN; if (Math.abs(ox) <= 3 && Math.abs(oz) <= 3 && col.blocked[k]) bnear = true; if (roadNear[k]) rnear = true; }
-    if (bnear && !rnear) trees.push([x, z, 0.8 + r() * 0.5, r() < 0.25 ? 1 : 0]);
-  }
-  const tg = treeGeoms(); const barkMat = new THREE.MeshStandardMaterial({ color: 0x4b4239, roughness: 0.95 }); const everMat = new THREE.MeshStandardMaterial({ color: 0x0f1a11, roughness: 0.95 }); const needleMat = new THREE.MeshStandardMaterial({ color: 0x22382a, roughness: 0.9, alphaMap: tg.needleTex, alphaTest: 0.35, side: THREE.DoubleSide });
-  const twigMat = new THREE.MeshStandardMaterial({ color: 0x3e362f, roughness: 0.95, alphaMap: tg.twigTex, alphaTest: 0.35, side: THREE.DoubleSide }); /* fine twigs, no shadow casting (cheap) */
-  const groups = [[], [], [], []]; for (const t of trees) groups[t[3] ? 3 : Math.floor(r() * 3)].push(t);
-  groups.forEach((gr, gi) => {
-    if (!gr.length) return; const im = new THREE.InstancedMesh(gi === 3 ? tg.ever : tg.variants[gi], gi === 3 ? everMat : barkMat, gr.length);
-    const tw = new THREE.InstancedMesh(gi === 3 ? tg.everCards : tg.twigs[gi], gi === 3 ? needleMat : twigMat, gr.length);
-    gr.forEach((t, i) => { e.set(0, r() * 6.28, 0); q.setFromEuler(e); const sc = t[2]; m4.compose(v.set(t[0], 0, t[1]), q, new THREE.Vector3(sc, sc * (0.9 + r() * 0.3), sc)); im.setMatrixAt(i, m4); if (tw) tw.setMatrixAt(i, m4); });
-    im.instanceMatrix.needsUpdate = true; im.frustumCulled = false; scene.add(im);
-    if (tw) { tw.instanceMatrix.needsUpdate = true; tw.frustumCulled = false; tw.receiveShadow = true; scene.add(tw); }
-  });
-  for (const t of trees) col.addPoly([[t[0] - 0.25, t[1] - 0.25], [t[0] + 0.25, t[1] - 0.25], [t[0] + 0.25, t[1] + 0.25], [t[0] - 0.25, t[1] + 0.25]], false);
+  // ---- trees: city inventory + OSM for trunks and species, lidar for the true size and for every private tree ----
+  const cityT = [], inPlay = t => Math.hypot(t.x - PLAY_C[0], t.z - PLAY_C[1]) < PLAY_R + 80;
+  for (const t of cityTrees(col, onRoad, r)) if (!onRoad(t[0], t[1])) cityT.push({ x: t[0], z: t[1], H: 4 + Math.min(12, t[2] / 4), ev: !!t[3] });
+  for (const f of N.split('\n').map(l => l.split('|')).filter(f => f[0] === 'tree')) { const x = +f[1] / 2, z = +f[2] / 2; if (!cityT.some(t => (t.x - x) ** 2 + (t.z - z) ** 2 < 4)) cityT.push({ x, z, H: 8, ev: false }); }
+  const trees = mergeTrees(cityT, lidarTrees()).filter(t => !onRoad(t.x, t.z) && !col.isBlocked(t.x, t.z));
+  const wood = buildTrees(scene, trees, city.hedges.filter(h => !onRoad(h[0], h[1]) && !col.isBlocked(h[0], h[1])), SUN, quality.tree || 48);
+  for (const t of trees) if (inPlay(t)) col.addPoly([[t.x - 0.25, t.z - 0.25], [t.x + 0.25, t.z - 0.25], [t.x + 0.25, t.z + 0.25], [t.x - 0.25, t.z + 0.25]], false);
 
   // ---- street furniture from OSM: sidewalks, crossings, fences, canopies, poles & wires, hydro towers, hydrants, signs ----
   addStreetscape(scene, { col, roads, onRoad, rng: r, X: XD, walkMat, PLAY_C, PLAY_R });
@@ -671,7 +613,7 @@ export function buildWorld(scene, tex, quality) {
   // named segments for location HUD
   const named = []; for (const rd of roads) if (rd.name && rd.name !== 'Finch Bus Terminal') for (let i = 0; i < rd.p.length - 1; i++) named.push([rd.p[i][0], rd.p[i][1], rd.p[i + 1][0], rd.p[i + 1][1], rd.name]);
 
-  const stats = { clutter: clutter.count, buildings: bl.length, heights: bl.stats, realTrees, fillTrees: trees.length - realTrees, detail: city.detail };
+  const stats = { clutter: clutter.count, buildings: bl.length, heights: bl.stats, trees: wood.count, detail: city.detail };
   return { stats, col, lamps, fires, bmat, signalMat, hazMat, headsFl, poolFlMat, minimap: mm, mmS, named, cars, roads, onRoad, updateLOD };
 }
 

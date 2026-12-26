@@ -461,6 +461,7 @@ export function facadeMaterial() {
         gGlass = win; gMtl = mtl; gRgh = rgh; gEm = em; gCell = cell + seed; gDet = detail;
         diffuseColor.rgb = alb;
       }`)
+      .replace('#include <opaque_fragment>', 'outgoingLight *= min(1.0, 1.9 / max(max(outgoingLight.r, max(outgoingLight.g, outgoingLight.b)), 1e-4)); /* a sun glint on glass sparkles, it does not white out the street */\n#include <opaque_fragment>')
       .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = gRgh;')
       .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nmetalnessFactor = gMtl;')
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
@@ -478,7 +479,7 @@ export function buildCity(roads, col) {
   const list = parseBuildings();
   const r = rng(99);
   for (const b of list) assignStyle(b, r);
-  const gb = new GB(), kitMat = kitMaterial(wallArrays()), fac = new FacadeSet(kitMat);
+  const hedges = [], gb = new GB(), kitMat = kitMaterial(wallArrays()), fac = new FacadeSet(kitMat);
   const white = new THREE.Color(1, 1, 1);
   const balcSlab = [], balcRail = [], awnings = [], signs = [], shopFronts = [];
   const fronts = ['pri', 'sec', 'ter'];
@@ -607,6 +608,8 @@ export function buildCity(roads, col) {
       // rooftop mechanical penthouse on towers
       if (b.mech && b.mech.length) plant(gb, b, seed); else if (H > 22 && b.A > 160 && !b.mech) penthouse(gb, b, seed, r);
     }
+    // clipped hedge along the foot of the residential blocks, with gaps
+    if (useKit && b.mh < 1 && b.res && b.st !== ST.HOUSE) for (const e of edges) if (e && !e.front && e.L > 7) for (let s = 1.5, k = 0; s < e.L - 2.5; s += 2, k++) if (k % 7 !== 5) hedges.push([e.a[0] + e.tx * (s + 1) + e.nx * 1.7, e.a[1] + e.tz * (s + 1) + e.nz * 1.7, Math.atan2(e.nx, e.nz), 2]);
     if (useKit) kitCorners(gb, b, edges, seed, pod ? pod.h : y0, wallTop);
     if (b.mh < 1) col.addPoly(p);
 
@@ -760,7 +763,7 @@ export function buildCity(roads, col) {
     if (colsG.length) { const cm = new THREE.Mesh(mergeGeometries(colsG), new THREE.MeshStandardMaterial({ color: 0x5f6568, roughness: 0.45, metalness: 0.6 })); cm.castShadow = cm.receiveShadow = true; grp.add(cm); list.columns = colsG.length / 2; }
   }
   const verts = geo.attributes.position.count;
-  return { grp, mesh, mat, list, facade: fac, stats: list.stats, detail: { verts, balconies: balcSlab.length + balcRail.length, signs: signs.length, awnings: awnings.length } };
+  return { grp, mesh, mat, list, hedges, facade: fac, stats: list.stats, detail: { verts, balconies: balcSlab.length + balcRail.length, signs: signs.length, awnings: awnings.length } };
 }
 
 // corner posts where two modelled walls meet, and the missing corner of slab bands that wrap around

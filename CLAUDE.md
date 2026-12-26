@@ -34,6 +34,8 @@ npm run serve     # http://localhost:8765/ （必须走 http，file:// 下角色
 build.py           打包脚本
 src/main.js        渲染器/灯光/后期/武器/僵尸 AI/波次/HUD/主循环；window.__yf 暴露调试对象
 src/buildings.js   建筑解析 + 分风格立面 shader + 阳台/招牌/雨篷/屋顶
+src/facade.js      立面模块实例化（近细远简）、开间排列 layBays()；模块数据 data_kit.js 由 tools/blender_facade.py 生成
+src/trees.js       有叶的树和绿篱（叶片卡片、风、远近两级）；树的位置大小来自 data_tl.js
 src/world.js       碰撞网格、道路、地面、路灯、信号灯、车、树、边界、小地图；调用 buildCity()
 src/street.js      人行道、斑马线、围栏、电线杆、高压塔、消防栓、站牌；nearestRoad()
 src/fx.js          粒子、黄昏天空 makeSky()、太阳 SUN、合成音效 Sfx
@@ -44,6 +46,7 @@ src/weapons.js     步枪（零件库 162 件）/霰弹/手枪视图模型
 src/touch.js       手机触控
 src/index.html     菜单/HUD/触控层/CSS
 src/pbr.js         Poly Haven CC0 实景扫描贴图：地面（草/混凝土按铺装遮罩混合）、路面材质、墙面贴图数组
+tools/             build_lidar.py（激光雷达 → data_h.js 楼高 / data_tl.js 树）、blender_facade.py（需 pip install bpy → data_kit.js）；结果已提交，平时不用跑
 src/data_*.js      OSM 建筑(b)、道路(r)、区域+节点(a)、街景线/massing/缺失建筑(x)、行道树(t)
 dist/              构建产物 + 角色 json（.glb 转内嵌 glTF，artifact 服务器不收 .glb）；game.js 不提交
 dist/tex/          PBR 贴图（1k 地面、512 墙面，约 3 MB）
@@ -52,14 +55,17 @@ assets/            原始 Soldier.glb / Michelle.glb
 test/              模型测试页
 tests/unit/        Vitest：车模几何（法线、尺寸、轮胎贴地）、手感（后坐力回正、低帧率稳定）
 tests/e2e/smoke.mjs  Playwright 冒烟测试
+tests/e2e/shots.mjs  固定机位截图（--stats 只统计三角形；最多同时跑两个）
 .github/           CI、Pages 发布、Issue / PR 模板
 ```
 
 ## 画面要点（2026-11-24 对标改版）
-- 中/高画质：N8AO 环境光遮蔽 + SMAA；低画质（手机默认）都关。`QUAL` 里的 `ao`、`aa`。
+- 中/高画质：N8AO 环境光遮蔽 + SMAA；低画质都关（手机默认是中，见 D-24）。`QUAL` 里的 `ao`、`aa`。
 - 立面 shader（buildings.js）：墙面贴图数组按风格选层（砖/灰泥/预制混凝土/花岗岩），除以平均色只加细节；窗户用室内映射（每格一个房间，有视差），玻璃是电介质，镀膜玻璃（GLASS/RIB/NAC）带金属度。
 - 地面：`pavedMask()` 画出铺装区域（非独立屋的建筑周边、主干道两侧），其余是草；OSM 草地/公园强制为草。
 - 路缘石：每条路两侧 15 cm，跨过别的车道处断开（world.js 的 `cover` 栅格）。
+- 塔楼外观在 buildings.js 的 `LOOKS` 里逐栋写（开间排列、墙 / 楼板 / 窗框 / 玻璃颜色），名单内 330 m 以内用立面模块；楼高以 `data_h.js` 实测为准（D-25）。
+- `THREE.Color('#hex')` 已经是线性值，不要再调 `convertSRGBToLinear()`。
 - 截图脚本要用手动渲染 + `toDataURL`（软件渲染下 `page.screenshot` 会超时），见 docs/RESEARCH-visuals.md 末尾。
 
 ## 关键约定
