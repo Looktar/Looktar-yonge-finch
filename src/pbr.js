@@ -260,6 +260,32 @@ export function ribbonMaterial(set, opts = {}) {
   return m;
 }
 
+// Olive Square's floor: pale concrete slabs laid square to the street, dark paver bands every few metres, a strip of
+// small brown pavers along the kerb, and the pools of light under the lamp columns that stand on the bands
+export function plazaMaterial(o, ang, bands) {
+  const k = 7 / TILE.walk, m = new THREE.MeshStandardMaterial({ map: tex('walk_col', true, k), normalMap: tex('walk_nor', false, k), roughness: 0.9, metalness: 0, envMapIntensity: 0.14, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+  const f = v => v.toFixed(4), half = bands.step / 2;
+  m.onBeforeCompile = sh => {
+    sh.fragmentShader = sh.fragmentShader.replace('#include <emissivemap_fragment>', `{
+      vec2 d = vWw.xz - vec2(${f(o[0])}, ${f(o[1])}), q = vec2(d.x * ${f(Math.cos(ang))} - d.y * ${f(Math.sin(ang))}, d.x * ${f(Math.sin(ang))} + d.y * ${f(Math.cos(ang))}), jw = fwidth(q) + 1e-4; float px = max(jw.x, jw.y), sharp = 1.0 - smoothstep(0.02, 0.1, px);
+      float bs = mod(q.y - ${f(bands.first)} + ${f(half)}, ${f(bands.step)}) - ${f(half)}, band = 1.0 - smoothstep(0.48 - jw.y * 0.5, 0.48 + jw.y * 0.5, abs(bs)); band *= step(q.x, 27.0);
+      float strip = (1.0 - smoothstep(-4.55 - jw.x, -4.55 + jw.x, q.x)) * (1.0 - band);
+      /* concrete: three pours between two bands, saw cuts every 2.4 m, the inner court newer and paler */
+      vec2 cell = vec2(2.4, ${f(bands.step / 3)}), sl = vec2(q.x, q.y - ${f(bands.first)}) / cell, e = (0.5 - abs(fract(sl) - 0.5)) * cell; float ho = wh(floor(sl) + 11.0), cut = 1.0 - min(smoothstep(0.0, 0.01 + jw.x, e.x), smoothstep(0.0, 0.01 + jw.y, e.y));
+      vec3 c = mix(vec3(dot(diffuseColor.rgb, vec3(0.3, 0.55, 0.15))), diffuseColor.rgb, 0.45) * vec3(1.72, 1.67, 1.56) * mix(1.0, 1.12, smoothstep(4.6, 4.7, q.x)) * (0.9 + 0.17 * ho); c = paveOld(c, vWw.xz, px); c *= 1.0 - 0.45 * cut * sharp;
+      /* bands: 30 x 60 cm charcoal pavers */
+      vec2 bp = vec2(q.x / 0.6 + 0.5 * floor((bs + 0.48) / 0.32), (bs + 0.48) / 0.32), be = (0.5 - abs(fract(bp) - 0.5)) * vec2(0.6, 0.32); float bj = 1.0 - smoothstep(0.0, 0.006 + px, min(be.x, be.y)); vec3 bc = vec3(0.055, 0.056, 0.062) * (0.8 + 0.45 * wh(floor(bp))) * (0.75 + 0.6 * diffuseColor.g / 0.4) * (1.0 - 0.5 * bj * sharp);
+      /* kerb strip: 10 x 20 cm brown pavers, patched with concrete here and there */
+      vec2 kp = vec2(q.x / 0.105, q.y / 0.21 + 0.5 * floor(q.x / 0.105)), ke = (0.5 - abs(fract(kp) - 0.5)) * vec2(0.105, 0.21); float kj = 1.0 - smoothstep(0.0, 0.005 + px, min(ke.x, ke.y)); vec3 kc = mix(vec3(0.15, 0.088, 0.062), vec3(0.2, 0.135, 0.1), wh(floor(kp))) * (0.7 + 0.7 * texture2D(uWear, vWw.xz / 5.0).r) * (1.0 - 0.45 * kj * sharp); kc = mix(kc, c * 0.8, smoothstep(0.62, 0.66, wn(q * 0.8 + 3.0)));
+      diffuseColor.rgb = mix(mix(c, kc, strip), bc, band); roughnessFactor = mix(roughnessFactor, 0.72, band);
+      float ld = (q.x - 0.75) * (q.x - 0.75) + bs * bs, on = step(-15.5, q.y) * step(q.y, 19.5); totalEmissiveRadiance += diffuseColor.rgb * vec3(1.0, 0.8, 0.56) * (0.5 * exp(-ld / 1.6) + 0.16 * exp(-ld / 7.0)) * on;
+    }
+    #include <emissivemap_fragment>`);
+    wetPatch(sh, '0.75', '0.3'); sh.fragmentShader = sh.fragmentShader.replace('void main() {', PAVE_GLSL + '\nvoid main() {');
+  };
+  m.customProgramCacheKey = () => 'plaza'; return m;
+}
+
 // worn asphalt, in world space (needs vWw from wetPatch, which is applied after this): a tar-sealed crack network
 // in some stretches, darker rectangular patches, oil stains and cast-iron manhole covers
 function roadDetail(sh) {

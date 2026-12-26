@@ -72,7 +72,7 @@ function prints() {
 }
 
 // closed outline (counter-clockwise seen from above) swept by a profile of [out, up] steps; panels every `step` metres get the full picture width
-function sweep(line, prof, { step = 0, uv = null } = {}) {
+export function sweep(line, prof, { step = 0, uv = null } = {}) {
   const P = [], N = [], U = [], n = line.length; const nrm = line.map((p, i) => { const a = line[(i + n - 1) % n], b = line[(i + 1) % n], dx = b[0] - a[0], dz = b[1] - a[1], l = Math.hypot(dx, dz); return [dz / l, -dx / l]; });
   for (let i = 0; i < n; i++) {
     const j = (i + 1) % n, a = line[i], b = line[j], l = Math.hypot(b[0] - a[0], b[1] - a[1]), k = step && l > step * 1.5 ? Math.round(l / step) : 1, straight = l > 1;
@@ -87,8 +87,8 @@ function sweep(line, prof, { step = 0, uv = null } = {}) {
   }
   const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(U, 2)); return g;
 }
-const outline = (w, d, r, n = 5) => { const p = []; for (const [sx, sz, a0] of [[1, 1, 0], [-1, 1, 1], [-1, -1, 2], [1, -1, 3]]) for (let i = 0; i <= n; i++) { const a = (a0 + i / n) * Math.PI / 2; p.push([sx * (w / 2 - r) + Math.cos(a) * r, sz * (d / 2 - r) + Math.sin(a) * r]); } return p; };
-const lid = (line, y, up = 1) => { const s = new THREE.Shape(line.map(([x, z]) => new THREE.Vector2(x, z))), g = new THREE.ShapeGeometry(s).toNonIndexed(); const p = g.attributes.position, N = []; for (let i = 0; i < p.count; i++) { p.setXYZ(i, p.getX(i), y, p.getY(i)); N.push(0, up, 0); } g.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3)); if (up > 0) for (const k of ['position', 'uv']) { const a = g.attributes[k], w = a.itemSize; for (let i = 0; i < a.count; i += 3) for (let c = 0; c < w; c++) { const t = a.array[(i + 1) * w + c]; a.array[(i + 1) * w + c] = a.array[(i + 2) * w + c]; a.array[(i + 2) * w + c] = t; } } return g; };
+export const outline = (w, d, r, n = 5) => { const p = []; for (const [sx, sz, a0] of [[1, 1, 0], [-1, 1, 1], [-1, -1, 2], [1, -1, 3]]) for (let i = 0; i <= n; i++) { const a = (a0 + i / n) * Math.PI / 2; p.push([sx * (w / 2 - r) + Math.cos(a) * r, sz * (d / 2 - r) + Math.sin(a) * r]); } return p; };
+export const lid = (line, y, up = 1) => { const s = new THREE.Shape(line.map(([x, z]) => new THREE.Vector2(x, z))), g = new THREE.ShapeGeometry(s).toNonIndexed(); const p = g.attributes.position, N = []; for (let i = 0; i < p.count; i++) { p.setXYZ(i, p.getX(i), y, p.getY(i)); N.push(0, up, 0); } g.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3)); if (up > 0) for (const k of ['position', 'uv']) { const a = g.attributes[k], w = a.itemSize; for (let i = 0; i < a.count; i += 3) for (let c = 0; c < w; c++) { const t = a.array[(i + 1) * w + c]; a.array[(i + 1) * w + c] = a.array[(i + 2) * w + c]; a.array[(i + 2) * w + c] = t; } } return g; };
 
 // lit aluminium soffit: 30 cm pans, square LED fixtures and the light they throw on it
 const LEDS = [-7.2, -3.6, 0, 3.6, 7.2].flatMap(x => [-4, 0, 4].map(z => [x, z]));
@@ -148,7 +148,7 @@ export function buildGasStation(col, small = false) {
     k.add(chamferBox(0.055, 0.19, 0.06, 0.018), paint, { at: [x, y + 0.13, z + s * 0.055], rot: [s * 0.35, 0, 0], tint }); k.add(tube([[x, y + 0.2, z + s * 0.1], [x, y + 0.17, z + s * 0.16], [x, y + 0.05, z + s * 0.14], [x, y + 0.04, z + s * 0.07]], 0.009, 5, 8), M.steel);
   };
   for (const z of ROWS) {
-    k.add(lid(isle, 0.17, 1), M.concrete, { at: [0, 0, z], edge: 0 }); k.add(sweep(isle, [[0.02, 0], [0.02, 0.15], [0.0, 0.172], [-0.09, 0.172]]), paint, { at: [0, 0, z], edge: 0.5, tint: 0x8b8f92 }); blocks.push([0, z, ISLE, 0.62]);
+    k.add(lid(isle, 0.17, 1), M.concrete, { at: [0, 0, z], edge: 0 }); k.add(sweep(isle, [[0.02, 0], [0.02, 0.15], [0.0, 0.172], [-0.09, 0.172]]), paint, { at: [0, 0, z], edge: 0.5, tint: 0x8b8f92 }); blocks.push([0, z, ISLE, 0.62, 0.17], [-0.3, z, 0.24, 0.24, 1.15]); for (const x of PUMPS) blocks.push([x, z, 0.6, 0.3, 2.6]);
     for (const s of [-1, 1]) { const x = s * (ISLE - 0.42), r = 0.045; k.add(tube([[x, 0.1, z - 0.36], [x, 0.75, z - 0.36], [x, 0.98, z - 0.26], [x, 1.04, z], [x, 0.98, z + 0.26], [x, 0.75, z + 0.36], [x, 0.1, z + 0.36]], r, 10, 28), paint, { tint: T.yellow }); for (const q of [-0.36, 0.36]) k.add(lathe([[0.1, 0], [0.1, 0.02], [0.05, 0.03]], 10), M.steel, { at: [x, 0.172, z + q], rot: UP }); }
     for (const x of PUMPS) {
       const n = pump++ * 2; box(1.0, 0.1, 0.44, x, 0.22, z, T.dark); box(1.0, 0.86, 0.46, x, 0.7, z, T.white, 0.02); box(0.96, 0.4, 0.27, x, 1.32, z, T.dark); box(1.0, 0.03, 0.5, x, 1.14, z, T.grey, 0.008); box(1.0, 0.64, 0.48, x, 1.83, z, T.grey, 0.045);
@@ -168,13 +168,13 @@ export function buildGasStation(col, small = false) {
     k.add(chamferBox(2.3, 0.55, 0.8, 0.05), M.concrete, { at: [x, 0.3, z] }); box(2.06, 1.0, 0.34, x, 1.02, z, T.blue, 0.02); box(2.2, h - 1.5, 0.42, x, (h + 1.5) / 2, z, T.white, 0.05); box(2.26, 0.07, 0.48, x, h - 1.62, z, T.dark, 0.01); blocks.push([x, z, 1.15, 0.4]);
     for (const s of [-1, 1]) { const ry = s > 0 ? 0 : Math.PI; face('sign', 2.04, 1.34, x, h - 0.8, z + s * 0.2125, ry); face('price', 2.04, 2.33, x, h - 2.95, z + s * 0.2125, ry); } }
   // ---- around the store (its front is at x = 8.8) ----
-  { const X = 8.38, zi = 5.3; box(0.8, 1.86, 1.72, X, 0.95, zi, T.white, 0.03); face('ice', 1.66, 1.8, X - 0.402, 0.96, zi, -Math.PI / 2); blocks.push([X, zi, 0.42, 0.88]);
-    box(0.62, 0.14, 1.3, X, 0.1, 2.6, 0x8a6a44, 0.01); for (let i = 0; i < 3; i++) box(0.56 - i * 0.02, 0.29, 1.2, X, 0.33 + i * 0.3, 2.6, i === 2 ? T.pink : 0x2f74d0, 0.05); face('jugs', 1.18, 0.88, X - 0.285, 0.63, 2.6, -Math.PI / 2); blocks.push([X, 2.6, 0.32, 0.66]);
-    for (const z of [-3.6, -1.1, 1.5, 4.0]) { k.add(lathe([[0.085, 0], [0.085, 0.98], [0.06, 1.05], [0, 1.07]], 14), paint, { at: [7.55, 0.05, z], rot: UP, tint: T.yellow }); k.add(lathe([[0.087, 0], [0.087, 0.08]], 14), paint, { at: [7.55, 0.8, z], rot: UP, tint: T.dark }); blocks.push([7.55, z, 0.1, 0.1]); }
+  { const X = 8.38, zi = 5.3; box(0.8, 1.86, 1.72, X, 0.95, zi, T.white, 0.03); face('ice', 1.66, 1.8, X - 0.402, 0.96, zi, -Math.PI / 2); blocks.push([X, zi, 0.42, 0.88, 1.88]);
+    box(0.62, 0.14, 1.3, X, 0.1, 2.6, 0x8a6a44, 0.01); for (let i = 0; i < 3; i++) box(0.56 - i * 0.02, 0.29, 1.2, X, 0.33 + i * 0.3, 2.6, i === 2 ? T.pink : 0x2f74d0, 0.05); face('jugs', 1.18, 0.88, X - 0.285, 0.63, 2.6, -Math.PI / 2); blocks.push([X, 2.6, 0.32, 0.66, 1.1]);
+    for (const z of [-3.6, -1.1, 1.5, 4.0]) { k.add(lathe([[0.085, 0], [0.085, 0.98], [0.06, 1.05], [0, 1.07]], 14), paint, { at: [7.55, 0.05, z], rot: UP, tint: T.yellow }); k.add(lathe([[0.087, 0], [0.087, 0.08]], 14), paint, { at: [7.55, 0.8, z], rot: UP, tint: T.dark }); blocks.push([7.55, z, 0.1, 0.1, 1.07]); }
     // propane cage against the south wall
-    const px = 10.8, pz = 7.05; for (const dy of [0.08, 0.92, 1.76]) box(1.7, 0.04, 0.72, px, dy, pz, T.grey, 0.006); for (let i = 0; i <= 17; i++) for (const s of i % 17 ? [1] : [1, -1]) box(0.014, 1.68, 0.014, px - 0.85 + i * 0.1, 0.92, pz + s * 0.35, T.grey, 0.002, { edge: 0 }); for (let i = 0; i < 8; i++) k.add(lathe([[0.14, 0], [0.155, 0.04], [0.155, 0.36], [0.09, 0.45], [0.09, 0.56], [0, 0.56]], 12), paint, { at: [px - 0.62 + (i % 4) * 0.41, 0.1 + Math.floor(i / 4) * 0.84, pz], rot: UP, tint: T.white }); blocks.push([px, pz, 0.86, 0.4]); }
+    const px = 10.8, pz = 7.05; for (const dy of [0.08, 0.92, 1.76]) box(1.7, 0.04, 0.72, px, dy, pz, T.grey, 0.006); for (let i = 0; i <= 17; i++) for (const s of i % 17 ? [1] : [1, -1]) box(0.014, 1.68, 0.014, px - 0.85 + i * 0.1, 0.92, pz + s * 0.35, T.grey, 0.002, { edge: 0 }); for (let i = 0; i < 8; i++) k.add(lathe([[0.14, 0], [0.155, 0.04], [0.155, 0.36], [0.09, 0.45], [0.09, 0.56], [0, 0.56]], 12), paint, { at: [px - 0.62 + (i % 4) * 0.41, 0.1 + Math.floor(i / 4) * 0.84, pz], rot: UP, tint: T.white }); blocks.push([px, pz, 0.86, 0.4, 1.8]); }
   // ---- north side: air and vacuum, vent pipes, tank covers ----
-  { const x = -7.6, z = -15.2; box(0.62, 0.12, 0.5, x, 0.08, z, T.dark); box(0.56, 1.5, 0.42, x, 0.88, z, T.blue, 0.04); face('air', 0.5, 1.4, x, 0.9, z + 0.212); k.add(tube([[x + 0.3, 1.3, z], [x + 0.5, 1.1, z + 0.1], [x + 0.52, 0.3, z + 0.12], [x + 0.75, 0.12, z + 0.2], [x + 0.95, 0.5, z + 0.05], [x + 0.62, 1.0, z], [x + 0.3, 1.0, z]], 0.026, 7, 40), M.rubber); blocks.push([x, z, 0.32, 0.26]);
+  { const x = -7.6, z = -15.2; box(0.62, 0.12, 0.5, x, 0.08, z, T.dark); box(0.56, 1.5, 0.42, x, 0.88, z, T.blue, 0.04); face('air', 0.5, 1.4, x, 0.9, z + 0.212); k.add(tube([[x + 0.3, 1.3, z], [x + 0.5, 1.1, z + 0.1], [x + 0.52, 0.3, z + 0.12], [x + 0.75, 0.12, z + 0.2], [x + 0.95, 0.5, z + 0.05], [x + 0.62, 1.0, z], [x + 0.3, 1.0, z]], 0.026, 7, 40), M.rubber); blocks.push([x, z, 0.32, 0.26, 1.65]);
     for (let i = 0; i < 3; i++) { const vx = -10.6 + i * 0.32; k.add(lathe([[0.03, 0], [0.03, 3.6 + i * 0.12], [0.055, 3.62 + i * 0.12], [0.055, 3.75 + i * 0.12], [0, 3.8 + i * 0.12]], 10), paint, { at: [vx, 0, -15.5], rot: UP, tint: T.grey }); } box(0.9, 0.05, 0.05, -10.28, 1.6, -15.44, T.grey); blocks.push([-10.28, -15.5, 0.5, 0.1]);
     [[-9.4, T.red], [-8.2, T.white], [-7.0, T.blue], [-5.8, T.yellow]].forEach(([lx, tint]) => { k.add(lathe([[0.48, 0], [0.48, 0.012], [0.38, 0.016]], 24), paint, { at: [lx, 0.022, -9.3], rot: UP, tint }); k.add(lathe([[0.38, 0], [0.38, 0.018], [0, 0.02]], 24), M.steel, { at: [lx, 0.022, -9.3], rot: UP }); }); }
 
@@ -189,7 +189,7 @@ export function buildGasStation(col, small = false) {
   g.position.set(GAS.c[0], 0, GAS.c[1]); g.rotation.y = -ang; g.traverse(o => { if (o.isMesh) { o.castShadow = o.receiveShadow = true; o.frustumCulled = true; } }); slab.castShadow = false;
   // the canopy lights the forecourt, the cars and whoever walks under it
   for (const x of small ? [0] : [-4.4, 4.4]) { const l = new THREE.PointLight(0xfff1e0, small ? 26 : 17, small ? 19 : 15, 1.7); l.position.set(x, Y - 1.0, 0); /* lower than the lamps, or the ceiling right above it burns out */ g.add(l); }
-  for (const [x, z, hx, hz] of blocks) col.addPoly([[-hx, -hz], [hx, -hz], [hx, hz], [-hx, hz]].map(([a, b]) => gasWorld(x + a, z + b)), false);
+  for (const [x, z, hx, hz, top] of blocks) col.addPoly([[-hx, -hz], [hx, -hz], [hx, hz], [-hx, hz]].map(([a, b]) => gasWorld(x + a, z + b)), false, top); // shots clear what is low
   g.userData = { tris: g.children.reduce((s, m) => s + (m.isMesh ? (m.geometry.index ? m.geometry.index.count : m.geometry.attributes.position.count) / 3 : 0), 0) };
   return g;
 }

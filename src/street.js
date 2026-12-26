@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { GAS } from './gas.js';
+import { onPark, isParkFence } from './park.js';
 import { masonryMaterial, wornMaterial } from './pbr.js';
 import { jerseyKit, coneKit, drumKit, hydrantKit, binKit, benchKit, newsboxKit, utilityPoleKit, shelterKit } from './props.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
@@ -80,10 +81,10 @@ export function addStreetscape(scene, ctx) {
     const postMat = new THREE.MeshStandardMaterial({ color: 0x6d7276, metalness: 0.6, roughness: 0.5 });
     const wallMat = masonryMaterial('precast', small, { color: 0x9a948a, panel: [2.4, 4] }); // garden and retaining walls
     const fp = [], po = [], wa = [];
-    for (const s of D.F) { const p = s.p; if (!p.some(q2 => inPlay(q2[0], q2[1], 30))) continue; for (let i = 0; i < p.length - 1; i++) { const a = p[i], b = p[i + 1]; const dx = b[0] - a[0], dz = b[1] - a[1]; const L = Math.hypot(dx, dz); if (L < 0.2) continue; const g = new THREE.PlaneGeometry(L, 1.6); const uv = g.attributes.uv; for (let k = 0; k < uv.count; k++) uv.setXY(k, uv.getX(k) * L / 0.9, uv.getY(k) * 1.6 / 0.9); g.rotateY(-Math.atan2(dz, dx)); g.translate((a[0] + b[0]) / 2, 0.8, (a[1] + b[1]) / 2); fp.push(g);
+    for (const s of D.F) { const p = s.p; if (!p.some(q2 => inPlay(q2[0], q2[1], 30))) continue; for (let i = 0; i < p.length - 1; i++) { const a = p[i], b = p[i + 1]; const dx = b[0] - a[0], dz = b[1] - a[1]; const L = Math.hypot(dx, dz); if (L < 0.2 || isParkFence(a, b)) continue; const g = new THREE.PlaneGeometry(L, 1.6); const uv = g.attributes.uv; for (let k = 0; k < uv.count; k++) uv.setXY(k, uv.getX(k) * L / 0.9, uv.getY(k) * 1.6 / 0.9); g.rotateY(-Math.atan2(dz, dx)); g.translate((a[0] + b[0]) / 2, 0.8, (a[1] + b[1]) / 2); fp.push(g);
       for (let t = 0; t <= L; t += 3) { po.push(new THREE.CylinderGeometry(0.03, 0.03, 1.7, 5).translate(a[0] + dx / L * t, 0.85, a[1] + dz / L * t)); }
-      col.addLine(a, b); } }
-    for (const s of D.W) { const p = s.p; for (let i = 0; i < p.length - 1; i++) { const a = p[i], b = p[i + 1]; const dx = b[0] - a[0], dz = b[1] - a[1]; const L = Math.hypot(dx, dz); if (L < 0.2) continue; wa.push(new THREE.BoxGeometry(L, 1.2, 0.25).rotateY(-Math.atan2(dz, dx)).translate((a[0] + b[0]) / 2, 0.6, (a[1] + b[1]) / 2)); col.addLine(a, b); } }
+      col.addLine(a, b, 1.65); } }
+    for (const s of D.W) { const p = s.p; if (p.every(q2 => onPark(q2[0], q2[1]))) continue; /* Olive Square builds its own (park.js) */ for (let i = 0; i < p.length - 1; i++) { const a = p[i], b = p[i + 1]; const dx = b[0] - a[0], dz = b[1] - a[1]; const L = Math.hypot(dx, dz); if (L < 0.2) continue; wa.push(new THREE.BoxGeometry(L, 1.2, 0.25).rotateY(-Math.atan2(dz, dx)).translate((a[0] + b[0]) / 2, 0.6, (a[1] + b[1]) / 2)); col.addLine(a, b, 1.25); } }
     if (fp.length) scene.add(new THREE.Mesh(mergeGeometries(fp), fenceMat));
     if (po.length) scene.add(new THREE.Mesh(mergeGeometries(po), postMat));
     if (wa.length) scene.add(new THREE.Mesh(mergeGeometries(wa), wallMat));
@@ -150,7 +151,7 @@ export function addStreetscape(scene, ctx) {
             if (r() < 0.45) continue;
             const off = (rd.w || 12) / 2 + 1.1; const x = a[0] + tx * s - tz * off * side, z = a[1] + tz * s + tx * off * side;
             const ox = x - tz * 2.2 * side, oz = z + tx * 2.2 * side; // a little further out: another carriageway there means this is a median
-            if (!inPlay(x, z, 0) || col.isBlocked(x, z) || onRoad(x, z) || onRoad(ox, oz) || spots.some(o => (o[0] - x) ** 2 + (o[1] - z) ** 2 < 36)) continue;
+            if (!inPlay(x, z, 0) || onPark(x, z) || col.isBlocked(x, z) || onRoad(x, z) || onRoad(ox, oz) || spots.some(o => (o[0] - x) ** 2 + (o[1] - z) ** 2 < 36)) continue;
             spots.push([x, z, Math.atan2(tx, tz) + (side > 0 ? Math.PI / 2 : -Math.PI / 2), r()]);
           }
         }
