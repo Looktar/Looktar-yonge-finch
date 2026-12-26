@@ -9,7 +9,7 @@ import { buildShops, frontsOf } from './shops.js';
 import { B } from './data_b.js';
 import { HM, BX } from './data_x.js';
 import { nearestRoad } from './street.js';
-import { wallArrays, TILE, WALL_LAYERS, WALL_OLD, wearTexture } from './pbr.js';
+import { masonryMaterial, wallArrays, WALL_LAYERS, WALL_OLD, WALL_SURF, wearTexture } from './pbr.js';
 import { LH } from './data_h.js';
 import { FacadeSet, kitMaterial, layBays, BAYS } from './facade.js';
 
@@ -21,7 +21,7 @@ const centroid = p => { let x = 0, z = 0; for (const q of p) { x += q[0]; z += q
 const pick = (r, a) => a[Math.floor(r() * a.length) % a.length];
 
 // style ids (shared with the facade shader)
-export const ST = { HB: 0, HS: 1, HV: 2, CONDO: 3, GLASS: 4, RIB: 5, NAC: 6, RET: 7, BRK: 8, TRN: 9, INST: 10, MECH: 11, SLAB: 12, RFLAT: 14, RSH: 15, RGL: 16, PAR: 18, GLZ: 19, GLM: 20 }; // GLZ / GLM: clear / mirrored glass plane behind the modelled facade kit
+export const ST = { HB: 0, HS: 1, HV: 2, CONDO: 3, GLASS: 4, RIB: 5, NAC: 6, RET: 7, BRK: 8, TRN: 9, INST: 10, MECH: 11, SLAB: 12, RFLAT: 14, RSH: 15, RGL: 16, PAR: 18, GLZ: 19, GLM: 20, PBRK: 21, PSTU: 22, PGRA: 23 }; // GLZ / GLM: clear / mirrored glass plane behind the modelled facade kit
 const HOUSE = { de: 1, ho: 1, se: 1, te: 1 };
 
 const PALS = {
@@ -109,7 +109,7 @@ function tagAt(c) { let best = null, bd = 14; for (const t of TAGS) { const d = 
 const BRICK_POD = { max: 13, h: 9.6, kit: 'KKPB', wall: '#7a5647', slab: '#cfc3ae', acc: '#7fa09a', frame: '#d9dad6', glass: '#5f7f7c', layer: 'brick', fh: 3.2 };
 export const LOOKS = [
   { name: 'Olive / 9 Finch Ave E', at: [[77, 106], [126, 87], [81, 154], [84, 154], [148, 133], [64, 107], [101, 94], [78, 162]], rad: 22, kit: 'PGPWGB', wall: '#bfae95', slab: '#d3c7b3', acc: '#8db3a8', frame: '#dcdedb', glass: '#6a938d', layer: 'precast', pod: BRICK_POD },
-  { name: 'North American Centre', at: [[-59, 50], [-81, -52], [-78, -59], [-44, 65], [-48, 56], [-73, -64], [-68, -71]], rad: 14, kit: 'R', wall: '#d9c1b1', slab: '#cdb5a5', acc: '#9d8577', frame: '#4a3c34', glass: '#a98c82', layer: 'granite', mirror: true, fh: 3.95 },
+  { name: 'North American Centre', at: [[-59, 50], [-81, -52], [-78, -59], [-44, 65], [-48, 56], [-73, -64], [-68, -71]], rad: 14, kit: 'R', wall: '#dcc0ad', slab: '#cdb5a5', acc: '#9d8577', frame: '#4a3c34', glass: '#a98c82', layer: 'granite', mirror: true, fh: 3.95 },
   { name: '1 Pemberton Ave', at: [[102, -14]], rad: 16, kit: 'PGSGW', wall: '#b09d86', slab: '#d0c5b1', acc: '#6fa3ad', frame: '#cfd3d2', glass: '#5b8c97', layer: 'precast' },
   { name: '3 Pemberton Ave', at: [[133, 13]], rad: 16, kit: 'PWSGWS', wall: '#cdbb9b', slab: '#ded3bd', acc: '#7fa596', frame: '#c9cec9', glass: '#6d9488', layer: 'precast' },
   { name: '9 Pemberton Ave', at: [[184, -1]], rad: 18, kit: 'PGBW', wall: '#c9b79d', slab: '#d9cdb8', acc: '#7fa59d', frame: '#c4cbc8', glass: '#648a86', layer: 'precast' },
@@ -148,7 +148,7 @@ function assignStyle(b, r) {
     if (b.crownL) b.crown = b.crownL; else if (b.part && Math.abs(b.h - 84) < 1) b.crown = { h: 14, dir: cz < 0 ? 35 : 125 };
     return;
   }
-  if (nac && (b.t === 'co' || b.part)) { b.st = ST.NAC; b.wall = C('#d3bcad'); b.acc = C('#7d6a58'); b.fh = 4.4; b.noSigns = true; if (b.part && b.H < 10) b.crown = { h: 3.5, dir: 35 }; return; }
+  if (nac && (b.t === 'co' || b.part)) { b.st = ST.NAC; b.wall = C('#d8bda9'); b.acc = C('#7d6a58'); b.fh = 4.4; b.noSigns = true; if (b.part && b.H < 10) b.crown = { h: 3.5, dir: 35 }; return; }
   const near = (x, z, d) => Math.hypot(cx - x, cz - z) < d;
   if (b.t === 'tr' || (b.t === 'ye' && (near(-21, -159, 12) || near(20, -157, 12)))) {
     b.st = ST.TRN; b.fh = 4; b.wall = C(near(-21, -159, 12) || near(20, -157, 12) ? '#d6d6d0' : '#9c998f'); b.acc = C('#34434b'); return;
@@ -248,21 +248,23 @@ function signAtlas() {
 }
 
 // ---------- facade shader ----------
-export function facadeMaterial() {
+// plain solid piece (pier, parapet, corner) in the same material as the building's walls
+const SOLID = { brick: ST.PBRK, stucco: ST.PSTU, precast: ST.PAR, granite: ST.PGRA };
+const solidOf = b => b.kit ? SOLID[WALL_LAYERS[b.kit.layer]] : b.st === ST.NAC ? ST.PGRA : b.st === ST.HB || b.st === ST.BRK || b.st === ST.INST ? ST.PBRK : b.st === ST.HS ? ST.PSTU : ST.PAR;
+export function facadeMaterial(small) {
   const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, metalness: 0.0, envMapIntensity: 1.0 });
-  const WA = wallArrays();
+  const WA = wallArrays(small);
   const U = { uWinI: { value: 1.0 }, uWC: { value: WA.col }, uWN: { value: WA.nor }, uWM: { value: WA.mean } };
   WA.ready.then(a => { U.uWC.value = a.col; U.uWN.value = a.nor; });
-  const L = n => WALL_LAYERS.indexOf(n), T = n => TILE[n].toFixed(2);
+  const L = n => WALL_LAYERS.indexOf(n);
   m.onBeforeCompile = sh => {
     Object.assign(sh.uniforms, U, wearTexture());
     m.userData.shader = sh;
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec2 aFac; attribute vec4 aInfo; attribute vec3 aAcc; varying vec2 vFac; varying vec4 vInfo; varying vec3 vAcc; varying vec3 vWP; varying vec3 vWN;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvFac = aFac; vInfo = aInfo; vAcc = aAcc; vWP = (modelMatrix * vec4(transformed, 1.0)).xyz; vWN = normalize(mat3(modelMatrix) * objectNormal);');
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
-      varying vec2 vFac; varying vec4 vInfo; varying vec3 vAcc; varying vec3 vWP; varying vec3 vWN; uniform float uWinI; ${WALL_OLD}
-      uniform highp sampler2DArray uWC; uniform highp sampler2DArray uWN; uniform vec3 uWM[${WALL_LAYERS.length}];
-      float gWall; vec3 gWNts;
+      varying vec2 vFac; varying vec4 vInfo; varying vec3 vAcc; varying vec3 vWP; varying vec3 vWN; uniform float uWinI; ${WALL_OLD} ${WALL_SURF}
+      float gWall;
       float h21(vec2 p){ vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
       float pI(float x, float lo, float hi){ return floor(x)*(hi-lo) + clamp(fract(x), lo, hi) - lo; }
       /* box-filtered pulse train: 1 inside [lo,hi] of every unit cell, exactly antialiased at any distance */
@@ -276,12 +278,13 @@ export function facadeMaterial() {
         vec3 base = diffuseColor.rgb; vec3 alb = base; vec3 tint = vAcc;
         float rgh = 0.86, mtl = 0.0; vec3 em = vec3(0.0);
         float win = 0.0; float litF = 0.22; vec3 lc = vec3(1.0, 0.66, 0.36); vec2 cell = vec2(0.0); float far = 0.0;
-        float bw = 1.5; vec2 g, dg;
+        float bw = 1.5, sill = -1.0; vec2 g, dg, P = vec2(0.0), J = F; /* sill: height of the window sill in the storey, 0..1; P, J: panel size and position, m */
         float noise = h21(floor(F * vec2(0.9, 0.7)) + seed);
         if (st <= 2) { /* ---- houses ---- */
           bw = 3.7; g = F / vec2(bw, fh); dg = dF / vec2(bw, fh); cell = floor(g);
           float has = step(0.32, h21(cell + seed)) * (1.0 - blank);
           float wx = pulse(g.x, 0.3, 0.7, dg.x), wy = pulse(g.y, 0.32, 0.8, dg.y);
+          sill = has > 0.5 && abs(fract(g.x) - 0.5) < 0.22 ? 0.29 : -1.0;
           float fr = pulse(g.x, 0.27, 0.73, dg.x) * pulse(g.y, 0.29, 0.83, dg.y);
           win = wx * wy * has; float frame = (fr - wx * wy) * has;
           if (st == 0) {
@@ -303,7 +306,7 @@ export function facadeMaterial() {
             float per = 4.0 + floor(h21(vec2(seed, 1.0)) * 3.0);
             float pier = 1.0 - pulse(g.x / per, 0.0, 1.0 - 1.0 / per, dg.x / per);
             float band = pulse(g.y, 0.13, 1.0, dg.y);
-            win = mull * band * (1.0 - pier);
+            win = mull * band * (1.0 - pier); sill = pier > 0.5 ? -1.0 : 0.13; P = vec2(3.0, fh);
             alb = base * (0.96 + 0.06 * noise);
             litF = 0.24;
             /* window-wall variety, per building: opaque spandrel-glass columns, a narrow vent pane split off each bay,
@@ -321,9 +324,9 @@ export function facadeMaterial() {
             if (vis < 0.5) litF = 0.0;
           } else if (st == 5 || st == 6) { /* ribbon windows between solid bands (offices; NAC granite) */
             float rib = pulse(g.y, st == 6 ? 0.46 : 0.42, st == 6 ? 0.97 : 0.95, dg.y);
-            win = rib * mull; alb = base * (0.95 + 0.08 * noise);
+            win = rib * mull; alb = base; sill = st == 6 ? 0.46 : 0.42;
+            P = st == 6 ? vec2(1.6, 0.25 * fh) : vec2(3.0, fh); J.y += (st == 6 ? 0.03 : 0.05) * fh;
             if (st == 6) { win = rib * pulse(g.x, 0.02, 0.98, dg.x); alb = mix(alb, vec3(0.09, 0.08, 0.07), rib); } /* NAC: continuous bronze glass bands, slim dark-bronze mullions */
-            if (st == 6) { float gr = h21(floor(F * vec2(1.6, 4.0)) + seed); alb = base * mix(0.9 + 0.2 * gr, 1.0, smoothstep(0.02, 0.08, dF.y)); }
             litF = st == 6 ? 0.16 : 0.3; lc = vec3(0.95, 0.93, 0.85);
           } else if (st == 9) { /* transit pavilion: glass walls under a fascia */
             float wallTop = 3.4;
@@ -335,14 +338,14 @@ export function facadeMaterial() {
             float brick = pulse(row, 0.0, 0.84, dF.y / 0.077) * pulse(bx, 0.0, 0.93, dF.x / 0.21);
             float fade = smoothstep(0.015, 0.05, max(dF.x, dF.y));
             alb = mix(vec3(0.5, 0.48, 0.45), base, mix(brick, 0.86, fade));
-            win = mull * pulse(g.y, 0.3, 0.82, dg.y); litF = 0.15;
+            win = mull * pulse(g.y, 0.3, 0.82, dg.y); litF = 0.15; sill = 0.3;
           }
           win *= step(0.5, 1.0 - blank);
         } else if (st == 8) { /* ---- brick apartments: punched windows & balcony doors ---- */
           bw = 3.1; g = F / vec2(bw, fh); dg = dF / vec2(bw, fh); cell = floor(g);
           float door = step(0.62, h21(vec2(cell.x, 3.0) + seed));
           float wx = pulse(g.x, door > 0.5 ? 0.18 : 0.22, door > 0.5 ? 0.82 : 0.78, dg.x);
-          float wy = pulse(g.y, door > 0.5 ? 0.03 : 0.3, 0.84, dg.y);
+          float wy = pulse(g.y, door > 0.5 ? 0.03 : 0.3, 0.84, dg.y); sill = door < 0.5 && abs(fract(g.x) - 0.5) < 0.3 ? 0.3 : -1.0;
           win = wx * wy * (1.0 - blank);
           float row = F.y / 0.077; float bx = F.x / 0.21 + mod(floor(row), 2.0) * 0.5;
           float brick = pulse(row, 0.0, 0.84, dF.y / 0.077) * pulse(bx, 0.0, 0.93, dF.x / 0.21);
@@ -351,12 +354,14 @@ export function facadeMaterial() {
           litF = 0.25;
         } else if (st == 7) { /* ---- strip retail: block / stucco upper wall ---- */
           alb = base * (0.94 + 0.08 * noise);
+          /* most of the plaza walls round here are brick (some painted), the rest block or render */
           float row = F.y / 0.2; float blk = pulse(row, 0.0, 0.94, dF.y / 0.2) * pulse(F.x / 0.4 + mod(floor(row), 2.0) * 0.5, 0.0, 0.97, dF.x / 0.4);
-          alb *= mix(0.82, 1.0, mix(blk, 0.93, smoothstep(0.02, 0.06, dF.y)));
+          if (h21(vec2(seed, 5.0)) < 0.45) alb *= mix(0.82, 1.0, mix(blk, 0.93, smoothstep(0.02, 0.06, dF.y)));
           if (front < 0.5) { float d = pulse(F.x / 14.0, 0.45, 0.52, dF.x / 14.0) * step(F.y, 2.2); alb = mix(alb, vec3(0.2, 0.22, 0.25), d); }
           /* second-floor offices over the shops (dentists, tutors, travel agents): a row of punched windows */
           bw = 3.2; g = vec2(F.x / bw, (F.y - 4.9) / 2.6); dg = dF / vec2(bw, 2.6); cell = floor(g);
           win = pulse(g.x, 0.18, 0.82, dg.x) * pulse(g.y, 0.08, 0.86, dg.y) * step(4.9, F.y) * step(F.y, 7.5) * (1.0 - blank); fh = 2.6; litF = 0.4;
+          sill = F.y > 3.9 && abs(fract(g.x) - 0.5) < 0.34 && blank < 0.5 ? 0.08 : -1.0;
         } else if (st == 11) { /* ---- rooftop mechanical penthouse: louvres ---- */
           float lv = pulse(F.y / 0.14, 0.0, 0.5, dF.y / 0.14) * step(0.5, F.y) * step(F.y, fh - 0.6);
           alb = base * (1.0 - 0.35 * lv);
@@ -370,27 +375,23 @@ export function facadeMaterial() {
         } else if (st == 16) { /* sloped glass crown */
           g = F / vec2(1.6, 1.9); dg = dF / vec2(1.6, 1.9); cell = floor(g);
           win = pulse(g.x, 0.05, 0.95, dg.x) * pulse(g.y, 0.06, 0.94, dg.y); alb = base * 0.6; litF = 0.0;
-        } else if (st == 18) { alb = base * 0.92; rgh = 0.7; }
+        } else if (st == 18 || st > 20) { alb = base * 0.95; P = st == 21 ? vec2(0.0) : st == 23 ? vec2(0.9, 0.975) : vec2(3.0, 2.9); }
         else if (st == 19 || st == 20) { /* glass plane behind the modelled facade: one room per bay and storey */
           bw = 3.0; g = F / vec2(bw, fh); dg = dF / vec2(bw, fh); cell = floor(g); win = 1.0; alb = tint;
           litF = st == 20 ? 0.12 : 0.2; if (st == 20) lc = vec3(0.95, 0.93, 0.85);
         }
-        /* photo-scanned wall material at real scale (detail only: divided by its mean so the building keeps its colour) */
-        int layer = (st == 0 || st == 8 || st == 10) ? ${L('brick')} : (st == 1 || st == 7) ? ${L('stucco')} : st == 6 ? ${L('granite')} : (st == 3 || st == 5 || st == 11 || st == 12 || st == 18) ? ${L('precast')} : -1;
-        gWall = 0.0; gWNts = vec3(0.0, 0.0, 1.0);
-        if (layer >= 0 && abs(vWN.y) < 0.5) {
-          float tl = layer == ${L('brick')} ? ${T('brick')} : layer == ${L('stucco')} ? ${T('stucco')} : layer == ${L('granite')} ? ${T('granite')} : ${T('precast')};
-          vec3 uvw = vec3(F.x / tl, -F.y / tl, float(layer));
-          vec3 tc = pow(texture(uWC, uvw).rgb, vec3(2.2)) / max(uWM[layer], vec3(0.02)); /* array is stored raw (not sRGB) */
-          float k = layer == ${L('brick')} ? 1.0 : 0.85;
-          vec3 wc = (layer == ${L('brick')} ? base : alb) * mix(vec3(1.0), tc, k);
-          if (st <= 2) wc = mix(wc, vec3(0.36, 0.35, 0.33), 1.0 - step(0.5, F.y));
-          alb = mix(wc, alb, step(0.5, win) );
-          gWall = 1.0 - step(0.5, win); gWNts = texture(uWN, uvw).xyz * 2.0 - 1.0;
-        }
-        /* weathering: vertical rain streaks washing down from each floor line, grime splash at the base, patchy dirt */
+        /* the wall between the windows: scanned material with panel joints, then weather */
+        int layer = (st == 0 || st == 8 || st == 10 || st == 21) ? ${L('brick')} : (st == 1 || st == 22) ? ${L('stucco')} : st == 7 ? (h21(vec2(seed, 5.0)) < 0.45 ? ${L('stucco')} : ${L('brick')}) : (st == 6 || st == 23) ? ${L('granite')} : (st == 3 || st == 5 || st == 11 || st == 12 || st == 18) ? ${L('precast')} : -1;
+        gWall = 0.0; gWT = vec3(0.0, 0.0, 1.0); gWR = rgh;
         if (abs(vWN.y) < 0.5 && st != 9) {
-          alb = wallOld(alb, F, wTop, seed, mix(st == 3 || st == 4 || st == 6 ? 0.7 : 1.0, 0.3, win));
+          float solid = 1.0 - step(0.5, win), led = -1.0, kd = 1.0;
+          if (sill >= 0.0) { float up = st == 7 ? (F.y - 4.9) / 2.6 : fract(F.y / fh); led = up < sill ? (sill - up) * fh : -1.0; }
+          if (layer >= 0) {
+            vec3 wc = wallSurf(layer == ${L('brick')} ? base : alb, layer, F, J, P, seed); kd = wallDirt(layer);
+            if (st <= 2) wc = mix(wc, vec3(0.36, 0.35, 0.33), 1.0 - step(0.5, F.y));
+            alb = mix(alb, wc, solid); gWall = solid; rgh = mix(rgh, gWR, solid * step(0.5, rgh));
+          }
+          alb = wallOld(alb, F, wTop, seed, mix(kd, 0.3, win), led);
         }
         /* ground-floor shops: storefront glazing, mullions, kick plate, backlit interiors */
         float sfH = st == 7 ? 3.5 : 4.3;
@@ -421,6 +422,7 @@ export function facadeMaterial() {
             vec2 sp = lp + d.xy * (0.22 / max(d.z, 0.05));
             rev = clamp(step(sp.x, 0.035 * cs.x) + step(0.965 * cs.x, sp.x) + step(sp.y, 0.13 * cs.y) + step(cs.y, sp.y), 0.0, 1.0) * (1.0 - detail);
           }
+          bool office = st == 5 || mir;
           float t = min(min(tt.x, tt.y), tt.z);
           vec3 hp = vec3(lp, 0.0) + d * t;
           float rr = h21(cell + seed * 2.7), r2 = h21(cell * 1.3 + seed * 4.1);
@@ -434,7 +436,8 @@ export function facadeMaterial() {
           }
           else if (t == tt.x) c = wallc * 0.78;
           else if (d.y < 0.0) c = shop ? mix(vec3(0.32, 0.3, 0.28), vec3(0.45, 0.36, 0.28), r2) : mix(vec3(0.34, 0.25, 0.18), vec3(0.5, 0.48, 0.45), rr); /* floor */
-          else { c = vec3(0.7); if (shop) { vec2 pq = abs(fract(hp.xz / vec2(2.4, 2.4)) - 0.5); c = mix(vec3(0.55), vec3(3.0), step(pq.x, 0.12) * step(pq.y, 0.3)); } } /* ceiling (shops: light panels) */
+          else { c = vec3(0.7); if (office && !shop) { vec2 pq = abs(fract(hp.xz / vec2(1.5, 1.7)) - 0.5); c = mix(c, vec3(5.0), step(pq.x, 0.2) * step(pq.y, 0.36)); } /* recessed ceiling lights, seen from the street */
+            if (shop) { vec2 pq = abs(fract(hp.xz / vec2(2.4, 2.4)) - 0.5); c = mix(vec3(0.55), vec3(3.0), step(pq.x, 0.12) * step(pq.y, 0.3)); } } /* ceiling (shops: light panels) */
           if (shop && t != tt.y) { /* shelving / counters along the walls, and a row of display units mid-floor */
             float sh = step(hp.y, 1.9) * (1.0 - step(0.42, fract(hp.y / 0.45)) * 0.7);
             float mid = step(abs(hp.z - D * 0.45), 0.5) * step(hp.y, 1.3);
@@ -442,13 +445,21 @@ export function facadeMaterial() {
           }
           float depth = clamp(hp.z / D, 0.0, 1.0);
           float lamp = lit * (1.0 - 0.6 * depth) * ((t == tt.y && d.y > 0.0) ? 1.5 : 1.0);
+          if (!shop && !office) { vec3 dl = hp - vec3(cs.x * (0.35 + 0.3 * r2), cs.y - 0.35, D * 0.5); lamp = lit * 1.25 / (1.0 + 0.95 * dot(dl, dl)); } /* one lamp under the ceiling: the light falls off into the corners */
+          else if (office) lamp *= 0.55;
           room = c * lc * (lamp + 0.012);
-          if (!shop) { /* blinds and curtains part-way down some windows */
-            float bl = step(0.5, r2) * step(1.0 - (0.15 + 0.7 * h21(cell + seed * 5.3)), lp.y / cs.y);
-            room = mix(room, mix(vec3(0.86, 0.84, 0.78), vec3(0.62, 0.55, 0.46), rr) * lc * (lit * 0.75 + 0.012), bl);
+          if (!shop) { /* window dressing: vertical slat blinds, drapes drawn to the sides, roller blinds part-way down; some bare */
+            float ty = office ? 0.7 : h21(cell + seed * 5.3), wd = h21(cell * 1.7 + seed * 2.1), cover = 0.0, sh = 1.0; vec2 w = lp / cs;
+            float fine = 1.0 - smoothstep(0.25, 0.8, max(dF.x, dF.y) / 0.09);
+            if (ty < 0.38) { cover = step(rr < 0.5 ? w.x : 1.0 - w.x, wd < 0.45 ? 1.0 : wd); sh = mix(0.86, 0.68 + 0.36 * fract(lp.x / 0.09), fine); }
+            else if (ty < 0.6) { float e = 0.13 + 0.2 * wd; cover = 1.0 - step(e, w.x) * step(w.x, 1.0 - e); sh = mix(0.82, 0.8 + 0.2 * sin(lp.x * 44.0 + 0.7 * sin(lp.y * 1.7 + rr * 6.0)), fine); }
+            else if (ty < 0.82) { cover = step(1.0 - (office ? step(0.55, wd) * 0.5 * r2 : 0.12 + 0.75 * wd), w.y); sh = mix(0.9, 0.84 + 0.16 * step(0.2, fract(lp.y / 0.05)), fine); }
+            vec3 cloth = mix(vec3(0.84, 0.83, 0.8), vec3(0.66, 0.58, 0.48), step(0.76, rr)) * sh; vec2 q = (w - vec2(0.5, 0.74)) * vec2(1.7, 1.9);
+            /* lit from behind it glows brightest near the lamp; in a dark room it still catches the evening sky */
+            room = mix(room, cloth * (lc * lit * (0.1 + 0.42 * exp(-dot(q, q))) + vec3(0.05, 0.057, 0.07)), cover);
           }
         }
-        room = mix(room, lc * litF * 0.45, detail);
+        room = mix(room, shop ? lc * litF * 0.45 : lc * litF * 0.3 + 0.012, detail);
         win *= 1.0 - rev; alb *= 1.0 - 0.45 * rev; /* reveal in shadow */
         vec3 trans = mix(vec3(0.92), tint * 3.0 + 0.04, tinted * 0.85);
         alb = mix(alb, tint * mix(0.12, 1.25, tinted * (mir ? 1.0 : 0.6)), win); /* reflective coatings: the metal colour tints the reflection */
@@ -464,7 +475,7 @@ export function facadeMaterial() {
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
         if (gGlass > 0.5) { vec2 pn = vec2(h21(gCell * 1.7), h21(gCell * 2.3 + 5.1)) - 0.5; normal = normalize(normal + vec3(pn * 0.028 * (1.0 - gDet), 0.0)); }
         else if (gWall > 0.5) { vec3 Nw = normalize(vWN); vec3 Tv = normalize((viewMatrix * vec4(-Nw.z, 0.0, Nw.x, 0.0)).xyz); vec3 Bv = (viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz;
-          normal = normalize(Tv * gWNts.x + Bv * gWNts.y + normal * max(gWNts.z, 0.2)); }`)
+          normal = normalize(normal + Tv * gWT.x + Bv * gWT.y); }`)
       .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += gEm * uWinI;');
   };
   return m;
@@ -476,7 +487,7 @@ export function buildCity(roads, col, small = false) {
   const list = parseBuildings();
   const r = rng(99);
   for (const b of list) assignStyle(b, r);
-  const hedges = [], gb = new GB(), kitMat = kitMaterial(wallArrays()), fac = new FacadeSet(kitMat);
+  const hedges = [], gb = new GB(), kitMat = kitMaterial(wallArrays(small)), fac = new FacadeSet(kitMat);
   const white = new THREE.Color(1, 1, 1);
   const balcSlab = [], balcRail = [], awnings = [], signs = [], shopFronts = [];
   const fronts = ['pri', 'sec', 'ter'];
@@ -560,7 +571,7 @@ export function buildCity(roads, col, small = false) {
         const mx = ea.nx + eb.nx, mz = ea.nz + eb.nz, k = pod.d / Math.max(0.35, 1 + ea.nx * eb.nx + ea.nz * eb.nz);
         return [v[0] - mx * k, v[1] - mz * k];
       });
-      const pinf = [seed, ST.PAR, 0, 1], soff = b.wall.clone().multiplyScalar(0.78);
+      const pinf = [seed, solidOf(b), 0, 1], soff = b.wall.clone().multiplyScalar(0.78);
       let u = 0;
       for (let i = 0; i < n; i++) {
         const e = edges[i]; if (!e) continue; const a2 = ins[i], q2 = ins[(i + 1) % n]; const L2 = Math.hypot(q2[0] - a2[0], q2[1] - a2[1]);
@@ -595,7 +606,7 @@ export function buildCity(roads, col, small = false) {
       for (const t of capTris(p)) gb.face(t.map(k => [p[k][0], H, p[k][1], p[k][0], p[k][1]]), [0, 1, 0], inf, rc, white);
       // parapet
       if (H > 3.5 && b.st !== ST.TRN) {
-        const ph = H > 20 ? 1.1 : 0.7; const pc = b.wall.clone().multiplyScalar(0.9); const pinf = [seed, ST.PAR, 0, 1];
+        const ph = H > 20 ? 1.1 : 0.7; const pc = b.wall.clone().multiplyScalar(0.9); const pinf = [seed, solidOf(b), 0, 1];
         for (const e of edges) {
           if (!e || e.bare) continue; // shopfronts bring their own top edge
           gb.face([[e.a[0], H, e.a[1], e.u0, H], [e.q[0], H, e.q[1], e.u0 + e.L, H], [e.q[0], H + ph, e.q[1], e.u0 + e.L, H + ph], [e.a[0], H + ph, e.a[1], e.u0, H + ph]], [e.nx, 0, e.nz], pinf, pc, white);
@@ -713,7 +724,7 @@ export function buildCity(roads, col, small = false) {
     gb.face([[a[0], y0, a[1], u(x0), y0], [q[0], y0, q[1], u(x1), y0], [q[0], y1, q[1], u(x1), y1], [a[0], y1, a[1], u(x0), y1]], [e.nx, 0, e.nz], [e.seed, f.wall[0], 2, 3, h], C(f.wall[1]), new THREE.Color(1, 1, 1));
   }, (F, x0, x1, z0, z1) => col.addPoly([[x0, z0], [x1, z0], [x1, z1], [x0, z1]].map(([x, z]) => { const p = F.at(x, 0, z); return [p[0], p[2]]; }), false), small);
   const geo = gb.geometry();
-  const mat = facadeMaterial();
+  const mat = facadeMaterial(small);
   const mesh = new THREE.Mesh(geo, mat); mesh.matrixAutoUpdate = false; mesh.castShadow = true; mesh.receiveShadow = true;
   const grp = new THREE.Group(); grp.add(mesh, shops);
 
@@ -721,7 +732,7 @@ export function buildCity(roads, col, small = false) {
   const box = new THREE.BoxGeometry(1, 1, 1);
   const m4 = new THREE.Matrix4(), q4 = new THREE.Quaternion(), e4 = new THREE.Euler(), v4 = new THREE.Vector3(), s4 = new THREE.Vector3();
   if (balcSlab.length) {
-    const im = new THREE.InstancedMesh(box, new THREE.MeshStandardMaterial({ roughness: 0.85 }), balcSlab.length);
+    const im = new THREE.InstancedMesh(box, masonryMaterial('precast', small), balcSlab.length);
     balcSlab.forEach((s, i) => { e4.set(0, s[3], 0); q4.setFromEuler(e4); m4.compose(v4.set(s[0], s[1], s[2]), q4, s4.set(s[6], s[5], s[4])); im.setMatrixAt(i, m4); im.setColorAt(i, s[7]); });
     im.castShadow = true; im.receiveShadow = true; im.frustumCulled = false; grp.add(im);
   }
@@ -778,7 +789,7 @@ function kitCorners(gb, b, edges, seed, y0, wallTop) {
     const [x, z] = B.a, top = wallTop(x, z), convex = (A.nx * B.tx + A.nz * B.tz) < 0;
     if (convex) {
       const o = 0.24, c0 = [x + A.nx * o, z + A.nz * o], c2 = [x + B.nx * o, z + B.nz * o], kk = o / Math.max(0.3, 1 + dt), c1 = [x + (A.nx + B.nx) * kk, z + (A.nz + B.nz) * kk];
-      const pts = [[c0[0] - A.tx * hw, c0[1] - A.tz * hw], c1, [c2[0] + B.tx * hw, c2[1] + B.tz * hw]], inf = [seed, ST.PAR, 0, 1];
+      const pts = [[c0[0] - A.tx * hw, c0[1] - A.tz * hw], c1, [c2[0] + B.tx * hw, c2[1] + B.tz * hw]], inf = [seed, solidOf(b), 0, 1];
       for (const [p, q, e] of [[pts[0], pts[1], A], [pts[1], pts[2], B]]) { const w = Math.hypot(q[0] - p[0], q[1] - p[1]); gb.face([[p[0], y0, p[1], 0, y0], [q[0], y0, q[1], w, y0], [q[0], top, q[1], w, top], [p[0], top, p[1], 0, top]], [e.nx, 0, e.nz], inf, k.wall, white); }
     }
     if (wrap && convex) {

@@ -20,10 +20,12 @@ import { initSurf } from './surf.js';
 import { makeWeapon, loadWeapons, reloadTime, reloadEvents, flashTextures, makeFlash, casingGeo, casingMats } from './weapons.js';
 
 const $ = id => document.getElementById(id);
+// text and styles written every frame touch the page only when they change (each write makes the browser lay the HUD out again)
+const shown = new Map(); const put = (id, key, v) => { const k = id + key; if (shown.get(k) === v) return; shown.set(k, v); if (key === 'text') $(id).textContent = v; else $(id).style[key] = v; };
 const QUAL = { high: { pr: 1.5, bloom: true, shadow: 4096, aa: true, ao: 'full', lights: 6, refl: 0.6, vol: 14 }, mid: { pr: 1, bloom: true, shadow: 2048, aa: true, ao: 'half', lights: 4, refl: 0.45, vol: 10 }, low: { pr: 0.75, bloom: false, shadow: 0, aa: false, ao: false, lights: 2, refl: 0, vol: 0 } };
 // diagnosis switches: ?nowet or #nowet (artifact links only carry a plain #name); #safe turns all of them off
 const QS = new URLSearchParams(location.search); const HS = location.hash.slice(1); const OFF = k => QS.has('no' + k) || HS === 'no' + k || HS === 'safe';
-const TOUCH = isTouch(); if (TOUCH) { document.body.classList.add('touch'); QUAL.low.pr = 1; QUAL.mid.pr = 1; for (const k in QUAL) QUAL[k].small = true; }
+const TOUCH = isTouch(); if (TOUCH) { document.body.classList.add('touch'); QUAL.low.pr = 1; QUAL.mid.pr = 1; for (const k in QUAL) QUAL[k].small = true; QUAL.high.shadow = 2048; QUAL.high.lights = 3; QUAL.mid.lights = 2; QUAL.low.lights = 1; for (const k in QUAL) QUAL[k].prDyn = Math.min(devicePixelRatio, 1.2); /* start light, dynRes climbs when there is room */ }
 // phones now default to mid too (shadows, bloom, a little volumetric light); applyQuality trims the costly parts on
 // touch devices and dynamic resolution keeps the frame rate. A saved choice from before v0.7.0 is ignored once,
 // because the old default saved 'low' for every phone that had ever pressed Start.
@@ -37,14 +39,19 @@ renderer.setPixelRatio(Math.min(devicePixelRatio, Q.pr));
 initSurf(renderer); // procedural surface families bake on first use
 renderer.setSize(innerWidth, innerHeight);
 renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.05;
-renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.shadowMap.enabled = true; renderer.shadowMap.type = TOUCH ? THREE.BasicShadowMap : THREE.PCFSoftShadowMap;
+if (TOUCH) { // phones: one bilinear comparison (4 fetches) instead of the soft filter's two dozen, and the map is only redrawn after a walk (cullTick)
+  renderer.shadowMap.autoUpdate = false;
+  THREE.ShaderChunk.shadowmap_pars_fragment = THREE.ShaderChunk.shadowmap_pars_fragment.replace('shadow = texture2DCompare( shadowMap, shadowCoord.xy, shadowCoord.z );', `vec2 st = shadowCoord.xy * shadowMapSize - 0.5, sf = fract(st), sb = (floor(st) + 0.5) / shadowMapSize, sp = 1.0 / shadowMapSize;
+			shadow = mix(mix(texture2DCompare(shadowMap, sb, shadowCoord.z), texture2DCompare(shadowMap, sb + vec2(sp.x, 0.0), shadowCoord.z), sf.x), mix(texture2DCompare(shadowMap, sb + vec2(0.0, sp.y), shadowCoord.z), texture2DCompare(shadowMap, sb + sp, shadowCoord.z), sf.x), sf.y);`);
+}
 let envOk = true;
 const CHUNK0 = { fpv: THREE.ShaderChunk.fog_pars_vertex, fv: THREE.ShaderChunk.fog_vertex, fpf: THREE.ShaderChunk.fog_pars_fragment, ff: THREE.ShaderChunk.fog_fragment, op: THREE.ShaderChunk.opaque_fragment }; // stock chunks, for #diag
 // dusk aerial perspective: fog turns warm toward the setting sun, cooler overhead
 // volumetric sun light (Saltline marches the sun's shadow map through the air): the shadow map is an orthographic
 // projection, so the shadow-space coordinate is affine along the view ray and can be interpolated between the camera
 // and the fragment; VOL steps are baked from the quality at load (0 on phones)
-const VOL = Math.min((Q && Q.vol) || 0, TOUCH ? 5 : 99); /* phones: fewer volumetric steps (fill rate) */
+const VOL = Math.min((Q && Q.vol) || 0, TOUCH ? 3 : 99); /* phones: fewer volumetric steps (fill rate) */
 THREE.ShaderChunk.shadowmap_vertex = THREE.ShaderChunk.shadowmap_vertex + `
 #if defined(USE_SHADOWMAP) && NUM_DIR_LIGHT_SHADOWS > 0 && defined(USE_FOG)
   vVolCam = directionalShadowMatrix[0] * vec4(cameraPosition, 1.0);
@@ -100,6 +107,9 @@ THREE.ShaderChunk.fog_fragment = `#ifdef USE_FOG
   }
   #endif
 #endif`;
+// lamps, fires, muzzle flash and torch reach a small part of the picture: skip their shading everywhere else. The torch
+// stays in the light list with no power when off, as adding a light would rebuild every shader in the middle of a fight
+THREE.ShaderChunk.lights_fragment_begin = THREE.ShaderChunk.lights_fragment_begin.replace(/(getPointLightInfo[\s\S]+?)RE_Direct\(/, '$1if (directLight.visible) RE_Direct(').replace(/(getSpotLightInfo[\s\S]+?)RE_Direct\(/, '$1if (directLight.visible) RE_Direct(');
 // half-float frame buffers overflow to Inf above 65504; a near-mirror surface catching the sun (puddles, wet
 // glass, droplets) can exceed that on real GPUs, and bloom then smears Inf/NaN over the whole frame
 THREE.ShaderChunk.opaque_fragment = 'outgoingLight = clamp(outgoingLight, vec3(0.0), vec3(3e4));\n' + THREE.ShaderChunk.opaque_fragment;
@@ -168,9 +178,10 @@ scene.traverse(o => { if (!o.isMesh || !o.material || o.material.transparent || 
 // dynamic lamp lights (nearest lamps get real lights)
 const lampLights = []; for (let i = 0; i < 6; i++) { const l = new THREE.PointLight(0xffc98a, 0, 24, 2); scene.add(l); lampLights.push(l); }
 // fire lights
-const fireLights = W.fires.map(f => { const l = new THREE.PointLight(0xff7a2a, 40, 30, 1.6); l.position.set(f.x, 1.8, f.z); scene.add(l); return l; });
+const fireLights = (TOUCH ? W.fires.slice(0, 1) : W.fires).map(f => { // phones: one light that moves to the nearest fire
+  const l = new THREE.PointLight(0xff7a2a, 40, 30, 1.6); l.position.set(f.x, 1.8, f.z); scene.add(l); return l; });
 // flashlight
-const flash = new THREE.SpotLight(0xfff1dc, 60, 60, 0.45, 0.7, 1.5); flash.visible = false; flash.position.set(0.12, -0.12, 0); camera.add(flash); camera.add(flash.target); flash.target.position.set(0.05, -0.2, -6);
+const flash = new THREE.SpotLight(0xfff1dc, 0, 60, 0.45, 0.7, 1.5); flash.position.set(0.12, -0.12, 0); camera.add(flash); camera.add(flash.target); flash.target.position.set(0.05, -0.2, -6);
 const muzzleLight = new THREE.PointLight(0xffb060, 0, 18, 2); camera.add(muzzleLight); muzzleLight.position.set(0.15, -0.1, -0.8);
 
 const pAdd = new Particles(scene, 1500, true, tex.glow);
@@ -201,7 +212,7 @@ composer.addPass(sanitize);
 let vmPass = null; // added once vmScene exists
 vmPass = new RenderPass(vmScene, vmCam); vmPass.clear = false; vmPass.clearDepth = true; composer.addPass(vmPass);
 const bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.42, 0.5, 0.95); composer.addPass(bloom);
-const finalPass = makeFinalPass(); composer.addPass(finalPass); const outPass = new OutputPass(); outPass.enabled = false; composer.addPass(outPass); // Saltline-style camera pass (tone map, look, shafts, grain) instead of OutputPass
+const finalPass = makeFinalPass(TOUCH); composer.addPass(finalPass); const outPass = new OutputPass(); outPass.enabled = false; composer.addPass(outPass); // Saltline-style camera pass (tone map, look, shafts, grain) instead of OutputPass
 { const r0 = finalPass.render.bind(finalPass); let tPrev = performance.now(); finalPass.render = (r, wb, rb, dt, mask) => { const t = performance.now(); finalPass.update(r, rb.texture, Math.min(0.1, (t - tPrev) / 1000), camera, SUN); tPrev = t; r0(r, wb, rb, dt, mask); }; }
 const smaa = new SMAAPass(innerWidth, innerHeight); composer.addPass(smaa);
 const grade = new ShaderPass({
@@ -258,13 +269,26 @@ const decals = (() => {
 
 // ---------- zombies (rigged, animated characters) ----------
 const ZMAX = TOUCH ? 18 : 36;
+// phones: a soft contact shadow under each zombie instead of re-drawing the whole shadow map every frame
+const blobs = TOUCH ? (() => {
+  const c = document.createElement('canvas'); c.width = c.height = 64; const g = c.getContext('2d'), r = g.createRadialGradient(32, 32, 3, 32, 32, 32); r.addColorStop(0, 'rgba(0,0,0,.85)'); r.addColorStop(0.45, 'rgba(0,0,0,.45)'); r.addColorStop(1, 'rgba(0,0,0,0)'); g.fillStyle = r; g.fillRect(0, 0, 64, 64);
+  const m = new THREE.InstancedMesh(new THREE.PlaneGeometry(1.5, 1.1).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(c), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4 }), ZMAX);
+  m.count = 0; m.frustumCulled = false; m.renderOrder = 3; scene.add(m); return m;
+})() : null;
 let ZA = null; const actors = [];
 const zombies = [];
 const TYPES = { walk: { hp: 100, sp: [1.0, 1.6], dmg: 12, sc: 1 }, run: { hp: 70, sp: [3.6, 4.4], dmg: 9, sc: 0.97 }, brute: { hp: 480, sp: [1.4, 1.7], dmg: 28, sc: 1.4 } };
 const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _e = new THREE.Euler(), _v = new THREE.Vector3(), _c = new THREE.Color();
-const assetsReady = Promise.all([loadZombieAssets(ev => { if (ev && ev.total) $('start').textContent = '加载角色 ' + Math.round(ev.loaded / ev.total * 100) + '%'; }), loadWeapons(WEAP, '', TOUCH), W.carsReady, skyReady]).then(([a]) => {
-  ZA = a; for (let i = 0; i < ZMAX; i++) { const ac = new ZombieActor(a, 'soldier'); ac.root.traverse(o => { if (o.isMesh) o.castShadow = true; }); ac.root.visible = false; ac.free = true; scene.add(ac.root); actors.push(ac); }
-  $('start').disabled = false; $('start').textContent = '进入路口';
+// build every shader and upload every texture behind the menu, so that turning around never has to wait for one
+async function warmUp() {
+  const rt = renderer.getRenderTarget(), seen = new Set(); renderer.setRenderTarget(composer.renderTarget1); // the target decides the colour output, which is part of the shader
+  const jobs = [renderer.compileAsync(scene, camera), renderer.compileAsync(vmScene, vmCam)]; renderer.setRenderTarget(rt);
+  for (const sc of [scene, vmScene]) sc.traverse(o => { for (const mt of [].concat(o.material || [])) for (const k in mt) { const t = mt[k]; if (t && t.isTexture && t.image && !t.isRenderTargetTexture && !seen.has(t)) { seen.add(t); renderer.initTexture(t); } } });
+  await Promise.race([Promise.all(jobs), new Promise(r => setTimeout(r, 15000))]);
+}
+const assetsReady = Promise.all([loadZombieAssets(ev => { if (ev && ev.total) $('start').textContent = '加载角色 ' + Math.round(ev.loaded / ev.total * 100) + '%'; }), loadWeapons(WEAP, '', TOUCH), W.carsReady, skyReady]).then(async ([a]) => {
+  ZA = a; for (let i = 0; i < ZMAX; i++) { const ac = new ZombieActor(a, 'soldier'); ac.root.traverse(o => { if (o.isMesh) o.castShadow = !TOUCH; }); ac.root.visible = false; ac.free = true; scene.add(ac.root); actors.push(ac); }
+  $('start').textContent = '准备画面…'; await warmUp(); $('start').disabled = false; $('start').textContent = '进入路口';
   if (S.state === 'menu') { for (let i = 0; i < 10; i++) { const px = player.x, pz = player.z; player.x = -3; player.z = 92; spawnZombie('walk'); player.x = px; player.z = pz; } }
 }).catch(err => { $('start').disabled = false; $('start').textContent = '进入路口（角色加载失败）'; console.error(err); });
 
@@ -306,7 +330,7 @@ addEventListener('keydown', e => {
   keys[e.code] = true;
   if (S.state !== 'play') return;
   if (e.code === 'Digit1') setWeapon(0); if (e.code === 'Digit2') setWeapon(1); if (e.code === 'Digit3') setWeapon(2);
-  if (e.code === 'KeyR') reload(); if (e.code === 'KeyF') { S.flashOn = !S.flashOn; flash.visible = S.flashOn; sfx.click(); }
+  if (e.code === 'KeyR') reload(); if (e.code === 'KeyF') { S.flashOn = !S.flashOn; flash.intensity = S.flashOn ? 60 : 0; sfx.click(); }
   if (['Space', 'ArrowUp', 'ArrowDown'].includes(e.code)) e.preventDefault();
 });
 addEventListener('keyup', e => { keys[e.code] = false; if (e.code === 'Escape' && S.noLock && S.state === 'play') pause(); });
@@ -327,7 +351,7 @@ const touchApi = {
   look: (dx, dy) => { const k = 0.0042 * (+$('sens').value || 1) * (camera.fov / 72); player.yaw -= dx * k; player.pitch = Math.max(-1.45, Math.min(1.45, player.pitch - dy * k)); feel.look(dx * 1.5, dy * 1.5); },
   fire: on => { mouseDown = on; }, toggleAds: () => { S.adsHeld = !S.adsHeld; }, ads: () => !!S.adsHeld,
   reload: () => reload(), jump: d => { keys.Space = d; }, swap: () => setWeapon((S.wi + 1) % 3),
-  light: () => { S.flashOn = !S.flashOn; flash.visible = S.flashOn; sfx.click(); }, pause: () => pause(),
+  light: () => { S.flashOn = !S.flashOn; flash.intensity = S.flashOn ? 60 : 0; sfx.click(); }, pause: () => pause(),
 };
 document.addEventListener('visibilitychange', () => { if (document.hidden && S.state === 'play') pause(); });
 function goFull() { if (!TOUCH) return; try { const el = document.documentElement; const p = (el.requestFullscreen || el.webkitRequestFullscreen)?.call(el, { navigationUI: 'hide' }); if (p && p.then) p.then(() => screen.orientation?.lock?.('landscape').catch(() => { })).catch(() => { }); } catch (e) { } }
@@ -487,7 +511,7 @@ function drawMinimap() {
   for (const p of pickups) { mmc.fillStyle = p.type === 'ammo' ? '#4cff7a' : '#ff6a6a'; mmc.fillRect((p.x - player.x) * sc - 2, (p.z - player.z) * sc - 2, 4, 4); }
   mmc.restore();
   mmc.fillStyle = '#fff'; mmc.beginPath(); mmc.moveTo(R, R - 7); mmc.lineTo(R + 5, R + 5); mmc.lineTo(R, R + 2); mmc.lineTo(R - 5, R + 5); mmc.closePath(); mmc.fill();
-  const hd = ((-player.yaw * 180 / Math.PI) % 360 + 360) % 360; $('cmp').style.backgroundPositionX = (-hd * 3 + 150) + 'px'; $('hdg').textContent = Math.round(hd) + '°';
+  const hd = ((-player.yaw * 180 / Math.PI) % 360 + 360) % 360; put('cmp', 'backgroundPositionX', Math.round(-hd * 3 + 150) + 'px'); put('hdg', 'text', Math.round(hd) + '°');
 }
 
 // ---------- main loop ----------
@@ -500,7 +524,7 @@ function reloadSounds(p) {
 function update(dt) {
   if (S.hitStop > 0) { S.hitStop -= dt; dt *= 0.15; } // a few frames of hit-stop on kills
   S.time += dt;
-  S.lodT = (S.lodT || 0) - dt; if (S.lodT <= 0 && W.updateLOD) { S.lodT = 0.5; W.updateLOD(player.x, player.z, TOUCH ? 65 : 130); } /* cars and facades near the player get their detailed meshes */
+  S.lodT = (S.lodT || 0) - dt; if (S.lodT <= 0 && W.updateLOD) { S.lodT = 0.5; W.updateLOD(player.x, player.z, TOUCH ? 40 : 130); CULL.dirty = true; } /* cars and facades near the player get their detailed meshes */
   // --- player movement ---
   const sprint = (keys.ShiftLeft || keys.ShiftRight || (TC && TC.move.sprint)) && S.stamina > 0.05;
   let mx = 0, mz = 0; if (keys.KeyW || keys.ArrowUp) mz -= 1; if (keys.KeyS || keys.ArrowDown) mz += 1; if (keys.KeyA) mx -= 1; if (keys.KeyD) mx += 1;
@@ -512,7 +536,7 @@ function update(dt) {
   const p = { x: player.x + player.vx * dt, z: player.z + player.vz * dt };
   col.resolve(p, 0.42);
   const dc = Math.hypot(p.x - PLAY_C[0], p.z - PLAY_C[1]); if (dc > PLAY_R) { p.x = PLAY_C[0] + (p.x - PLAY_C[0]) / dc * PLAY_R; p.z = PLAY_C[1] + (p.z - PLAY_C[1]) / dc * PLAY_R; }
-  $('edge').style.opacity = dc > PLAY_R - 25 ? 1 : 0;
+  put('edge', 'opacity', dc > PLAY_R - 25 ? 1 : 0);
   player.x = p.x; player.z = p.z;
   const wasAir = player.y > 1.701, vy0 = player.vy;
   if (keys.Space && player.y <= 1.701) player.vy = 4.6; player.vy -= 13 * dt; player.y = Math.max(1.7, player.y + player.vy * dt); if (player.y <= 1.7) player.vy = 0;
@@ -543,13 +567,13 @@ function update(dt) {
   w.vm.rotation.set(vo.rx * (1 - ads * 0.6) - sprintK * 0.35 + (1 - ads) * convPitch, (1 - ads) * convYaw + sprintK * 0.55 + vo.ry * (1 - ads * 0.6), (1 - ads) * (ud.hipRoll || 0) + sprintK * 0.25 + vo.rz * (1 - ads * 0.5));
   const lf = ud.rig.lift(S.reloadT > 0 ? 1 - S.reloadT / S.reloadD : -1); w.vm.position.x += lf[0]; w.vm.position.y += lf[1]; w.vm.position.z += lf[2]; w.vm.rotation.x += lf[3]; w.vm.rotation.y += lf[4]; w.vm.rotation.z += lf[5];
   const fovT = 72 + (ud.fov - 72) * ads + sprintK * FEEL.sprintFov * (1 - ads); if (Math.abs(camera.fov - fovT) > 0.01) { camera.fov += (fovT - camera.fov) * Math.min(1, dt * 10); camera.updateProjectionMatrix(); vmCam.fov = 56 + (ud.fov - 56) * ads; vmCam.updateProjectionMatrix(); }
-  $('xh').style.opacity = 1 - ads;
+  put('xh', 'opacity', Math.round((1 - ads) * 50) / 50);
   w.flash.visible = S.flashT > 0; muzzleLight.intensity = S.flashT > 0 ? 40 : 0; vmMuzzle.intensity = S.flashT > 0 ? 3 : 0; if (S.flashT > 0) { muzzleLight.position.copy(ud.muzzle).applyMatrix4(w.vm.matrix); vmMuzzle.position.copy(muzzleLight.position); } S.flashT -= dt;
   updateCasings(dt);
   for (const t of tracers) { t.t -= dt; t.l.material.opacity = Math.max(0, t.t / 0.06) * 0.8; }
-  hmT -= dt; if (hmT <= 0) $('hm').className = '';
+  hmT -= dt; if (hmT <= 0 && $('hm').className) $('hm').className = '';
   // --- waves ---
-  if (S.wave === 0 || (S.toSpawn === 0 && S.alive === 0)) { S.intermission -= dt; $('next').textContent = S.intermission > 0 ? '下一波 ' + Math.ceil(S.intermission) + ' 秒' : ''; if (S.intermission <= 0) { startWave(); S.intermission = 12; } } else $('next').textContent = '';
+  if (S.wave === 0 || (S.toSpawn === 0 && S.alive === 0)) { S.intermission -= dt; put('next', 'text', S.intermission > 0 ? '下一波 ' + Math.ceil(S.intermission) + ' 秒' : ''); if (S.intermission <= 0) { startWave(); S.intermission = 12; } } else put('next', 'text', '');
   const n = S.wave; const maxAlive = Math.min(ZMAX - 4, 10 + n * 4);
   if (S.toSpawn > 0) { S.spawnT -= dt; if (S.spawnT <= 0 && S.alive < maxAlive) { const r = Math.random(); const brute = n >= 3 && r < 0.04 + n * 0.006; const run = !brute && n >= 2 && r < 0.15 + n * 0.05; if (spawnZombie(brute ? 'brute' : run ? 'run' : 'walk')) { S.toSpawn--; S.alive++; hud(); } S.spawnT = Math.max(0.25, 1.4 - n * 0.1); } }
   // --- flow field ---
@@ -562,9 +586,10 @@ function update(dt) {
   if (S.time - (S.lastHurt || 0) > 6) S.hp = Math.min(100, S.hp + dt * 2);
   S.dmgT = Math.max(0, S.dmgT - dt * 1.5);
   if (S.hp <= 0) gameOver();
-  $('hp').style.width = Math.max(0, S.hp) + '%'; $('hpn').textContent = Math.max(0, Math.ceil(S.hp)); $('st').style.width = S.stamina * 100 + '%';
+  put('hp', 'width', Math.max(0, Math.ceil(S.hp * 2) / 2) + '%'); put('hpn', 'text', Math.max(0, Math.ceil(S.hp))); put('st', 'width', Math.round(S.stamina * 100) + '%');
   bannerT -= dt; if (bannerT < 0) $('banner').style.opacity = 0;
   locT -= dt; if (locT <= 0) { $('loc').textContent = locName(); locT = 0.5; }
+  cullTick();
 }
 
 function updateZombies(dt) {
@@ -599,12 +624,15 @@ function updateZombies(dt) {
     const fall = z.dead >= 0 ? Math.min(1, z.dead / 0.7) : 0; const sink = z.dead > 3 ? (z.dead - 3) * 0.25 : 0;
     ac.root.position.set(z.x, -sink, z.z); ac.root.rotation.set(-fall * fall * 1.5, z.yaw, 0, 'YXZ');
     const dd = Math.hypot(z.x - camera.position.x, z.z - camera.position.z);
-    if (z.dead >= 0) { if (fall < 1) ac.mixer.update(dt * (1 - fall)); }
-    else if (dd < 110 || ((S.frameN + i) & 1)) { ac.mixer.update(dd < 110 ? dt : dt * 2); if (dd < 70) zombiePose(ac, z, S.time + i); else ac.root.updateMatrixWorld(true); if (ac.bones.Head) ac.bones.Head.getWorldPosition(ac.headWorld); }
+    if (W.sees && dd > 3 && !(ac.root.visible = W.sees(z.x, 1, z.z, 2))) ac.headWorld.set(z.x, 1.62 * z.sc, z.z); /* phones: behind the player, no pose needed */
+    else if (z.dead >= 0) { if (fall < 1) ac.mixer.update(dt * (1 - fall)); }
+    else if (dd < (TOUCH ? 35 : 110) || ((S.frameN + i) & 1)) { ac.mixer.update(dd < (TOUCH ? 35 : 110) ? dt : dt * 2); if (dd < 70) zombiePose(ac, z, S.time + i); else ac.root.updateMatrixWorld(true); if (ac.bones.Head) ac.bones.Head.getWorldPosition(ac.headWorld); }
     ac.uni.uFlash.value = z.flash > 0 ? 0.55 : 0;
     if (z.dead < 0) { z.hx = ac.headWorld.x; z.hy = ac.headWorld.y + 0.09 * z.sc; z.hz = ac.headWorld.z; }
+    if (blobs) blobs.setMatrixAt(drawn, _m.makeRotationY(z.yaw).setPosition(z.x, 0.04, z.z));
     drawn++;
   }
+  if (blobs) { blobs.count = drawn; blobs.instanceMatrix.needsUpdate = true; }
   S.frameN = (S.frameN || 0) + 1;
 }
 
@@ -624,7 +652,7 @@ function ambient(dt, t) {
   carU.uBlink.value = Math.floor(t * 1.6) % 2; TREE_T.value = t;
   // fires
   W.fires.forEach((f, i) => {
-    fireLights[i].intensity = 30 + Math.sin(t * 17 + i) * 8 + Math.random() * 14;
+    if (fireLights[i]) fireLights[i].intensity = 30 + Math.sin(t * 17 + i) * 8 + Math.random() * 14;
     if (Math.hypot(f.x - player.x, f.z - player.z) < 140) {
       for (let k = 0; k < 6; k++) pAdd.emit(f.x + (Math.random() - 0.5) * 1.6, 0.9 + Math.random() * 0.5, f.z + (Math.random() - 0.5) * 3.4, (Math.random() - 0.5) * 0.5, 1.4 + Math.random() * 1.8, (Math.random() - 0.5) * 0.5, 0.35 + Math.random() * 0.45, 0.22 + Math.random() * 0.3, 1, 0.3 + Math.random() * 0.25, 0.06, 0.5, -0.8, 0.6, -0.35);
       if (Math.random() < 0.3) pAdd.emit(f.x + (Math.random() - 0.5) * 1.5, 1.2, f.z + (Math.random() - 0.5) * 3, (Math.random() - 0.5) * 2, 3 + Math.random() * 3, (Math.random() - 0.5) * 2, 1.2, 0.035, 1, 0.55, 0.2, 1, 1.5, 0.3);
@@ -633,20 +661,34 @@ function ambient(dt, t) {
   });
   // distant sirens over the city
   sirenT -= dt; if (sirenT <= 0) { sirenT = 28 + Math.random() * 40; sfx.siren(Math.random() * 2 - 1); }
-  placeSun(camera.position.x, camera.position.z);
+  if (TOUCH) { const near = W.fires.reduce((a, f) => !a || (f.x - player.x) ** 2 + (f.z - player.z) ** 2 < (a.x - player.x) ** 2 + (a.z - player.z) ** 2 ? f : a, null); if (near && fireLights[0]) fireLights[0].position.set(near.x, 1.8, near.z); }
+  else placeSun(camera.position.x, camera.position.z);
   vmKey.position.copy(SUN).applyAxisAngle(new THREE.Vector3(0, 1, 0), -camera.rotation.y).add(new THREE.Vector3(0, 0.6, 0));
   sky.position.copy(camera.position);
 }
 
-// dynamic resolution (as Saltline does, 0.6-1.0 of the target): every second, step the pixel ratio down when frames
-// run long and back up when there is headroom; skipped under automation so test screenshots stay comparable
-let dynAcc = 0, dynN = 0;
+// phones: pack the visible instances (cull.js) when the view has changed, and redraw the shadow map only after walking a
+// dozen metres (the sun and the city stand still; zombies get a soft contact shadow instead, see blobs)
+const CULL = { x: 1e9, z: 1e9, yaw: 9, pitch: 9, sx: 1e9, sz: 1e9, loads: -1, all: false, dirty: true };
+function cullTick() {
+  if (!W.cullView) return; const m = CULL, p = camera.position, e = camera.rotation;
+  const sh = Q.shadow > 0 && (Math.hypot(p.x - m.sx, p.z - m.sz) > 12 || m.loads !== W.loads || !sun.shadow.map);
+  if (!sh && !m.all && !m.dirty && Math.hypot(p.x - m.x, p.z - m.z) < 0.8 && Math.abs(e.y - m.yaw) < 0.05 && Math.abs(e.x - m.pitch) < 0.05) return;
+  W.cullView(camera, sh ? 140 : 0); Object.assign(m, { x: p.x, z: p.z, yaw: e.y, pitch: e.x, all: sh, dirty: false });
+  if (sh) { placeSun(p.x, p.z); renderer.shadowMap.needsUpdate = true; m.sx = p.x; m.sz = p.z; m.loads = W.loads; }
+}
+
+// dynamic resolution (as Saltline does, 0.6-1.0 of the target): step the pixel ratio down when frames run long and back
+// up when there is headroom; a step down that does not help is undone (the browser caps the frame rate, or the scripts
+// are the limit). Skipped under automation so test screenshots stay comparable.
+const DYN = { acc: 0, n: 0, good: 0, hold: 0, before: 0, from: 0 };
 function dynRes(ms) {
   if (S.state !== 'play' || navigator.webdriver || OFF('dynres') || !(ms > 0) || ms > 500) return;
-  dynAcc += ms; dynN++; if (dynAcc < 1000) return;
-  const avg = dynAcc / dynN; dynAcc = 0; dynN = 0;
-  const top = Math.min(devicePixelRatio, Q.pr), cur = Q.prDyn || top; let next = cur;
-  if (avg > 24) next = Math.max(top * 0.55, cur * 0.88); else if (avg < 15) next = Math.min(top, cur * 1.08);
+  const D = DYN; D.acc += ms; D.n++; if (D.acc < 800) return;
+  const avg = D.acc / D.n, now = performance.now(), top = Math.min(devicePixelRatio, Q.pr), low = TOUCH ? 0.8 : top * 0.55, cur = Math.min(top, Q.prDyn || top); D.acc = D.n = 0; let next = cur;
+  if (D.from && avg > D.before * 0.93) { next = D.from; D.from = 0; D.wait = Math.min(480000, (D.wait || 15000) * 2); D.hold = now + D.wait; } // no gain: put it back and leave it
+  else if (avg > 19.5) { D.good = 0; if (now > D.hold && cur > low + 0.01) { D.before = avg; D.from = cur; next = Math.max(low, cur * Math.max(0.75, Math.sqrt(16 / avg))); } else D.from = 0; }
+  else { D.from = 0; if (avg < 17.8 && ++D.good >= 4 && now > D.hold && cur < top) { next = Math.min(top, cur * 1.12); D.good = 0; if (D.up && now - D.up < 9000) D.hold = now + 15000; D.up = now; } }
   if (Math.abs(next - cur) / cur > 0.03) { Q.prDyn = next; applyQuality(); }
 }
 function frame(now) {
@@ -656,12 +698,13 @@ function frame(now) {
   const t = now / 1000;
   if (S.state === 'play') update(dt);
   else if (S.state === 'menu') { // slow attract camera around the intersection
-    const a = t * 0.04; camera.position.set(-3 + Math.sin(a) * 60, 14 + Math.sin(t * 0.1) * 2, 92 + Math.cos(a) * 60); camera.lookAt(-3, 6, 92);
+    const a = t * 0.04; camera.position.set(-3 + Math.sin(a) * 60, 14 + Math.sin(t * 0.1) * 2, 92 + Math.cos(a) * 60); camera.lookAt(-3, 6, 92); cullTick();
   }
   if (S.state === 'play' || S.state === 'menu') { pAdd.update(dt); pNorm.update(dt); }
   if (S.state !== 'pause') ambient(dt, t);
-  if (S.state === 'play') drawMinimap();
-  grade.uniforms.uTime.value = t; grade.uniforms.uDmg.value = S.state === 'play' ? Math.max(S.dmgT, S.hp < 30 ? 0.35 + Math.sin(t * 6) * 0.1 : 0) : 0; grade.uniforms.uLow.value = S.state === 'play' ? Math.max(0, (40 - S.hp) / 40) : 0;
+  if (S.state === 'play' && (!TOUCH || frameNo % 3 === 0)) drawMinimap();
+  grade.uniforms.uTime.value = t;  grade.uniforms.uDmg.value = S.state === 'play' ? Math.max(S.dmgT, S.hp < 30 ? 0.35 + Math.sin(t * 6) * 0.1 : 0) : 0; grade.uniforms.uLow.value = S.state === 'play' ? Math.max(0, (40 - S.hp) / 40) : 0;
+  grade.enabled = grade.uniforms.uDmg.value > 0 || grade.uniforms.uLow.value > 0;
   if (S.state === 'menu') updateZombies(dt * 0.6);
   vmRoot.visible = (S.state === 'play' || S.state === 'pause') && !window.__noVm; vmPass.enabled = vmRoot.visible;
   try { composer.render(); } catch (err) {

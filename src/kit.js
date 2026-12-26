@@ -88,11 +88,11 @@ export function bez(a, b, c, n = 8) { const p = []; for (let i = 0; i <= n; i++)
 export function polygon(n, r, rot = 0) { const p = []; for (let i = 0; i < n; i++) { const a = rot + i / n * Math.PI * 2; p.push([Math.cos(a) * r, Math.sin(a) * r]); } return p; }
 
 // ---- the part list ----
-const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _e = new THREE.Euler(), _v = new THREE.Vector3(), _s = new THREE.Vector3();
+const _c = new THREE.Color(), _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _e = new THREE.Euler(), _v = new THREE.Vector3(), _s = new THREE.Vector3();
 export class Kit {
   constructor() { this.buckets = new Map(); }
   // place a primitive: at [x,y,z], rotation [rx,ry,rz] (radians, XYZ), uniform or [sx,sy,sz] scale; ao 0..1 (1 = open), edge multiplier
-  add(geo, mat, { at, rot, scale, ao = 1, edge = 1 } = {}) {
+  add(geo, mat, { at, rot, scale, ao = 1, edge = 1, tint = 0xffffff } = {}) { // tint: only for materials with vertexColors
     let g = geo.index ? geo.toNonIndexed() : geo.clone();
     if (at || rot || scale) {
       _q.setFromEuler(_e.set(...(rot || [0, 0, 0]))); _s.set(...(Array.isArray(scale) ? scale : [scale || 1, scale || 1, scale || 1]));
@@ -104,6 +104,7 @@ export class Kit {
     if (!g.attributes.uv) g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(n * 2), 2));
     if (!g.attributes.normal) g.computeVertexNormals();
     g.setAttribute('kit', new THREE.BufferAttribute(k, 2));
+    if (mat.vertexColors) { const c = _c.set(tint), a = new Float32Array(n * 3); for (let i = 0; i < n; i++) c.toArray(a, i * 3); g.setAttribute('color', new THREE.BufferAttribute(a, 3)); }
     if (!this.buckets.has(mat)) this.buckets.set(mat, []);
     this.buckets.get(mat).push(g); return this;
   }

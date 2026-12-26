@@ -9,8 +9,9 @@ import { buildTrees, mergeTrees, lidarTrees, noTrees } from './trees.js';
 import { SUN } from './fx.js';
 import { WET, groundMaterial, ribbonMaterial, wornMaterial, WEAR } from './pbr.js';
 import { CARS, pickKind, buildCars } from './cars.js';
-import { buildGasStation } from './gas.js';
+import { buildGasStation, onGasLot, GAS, GAS_CARS, gasCar, GAS_HEDGE } from './gas.js';
 import { placeClutter } from './clutter.js';
+import { InstanceCuller } from './cull.js';
 import { lampKit, LAMP_LENS, signalKit, SIGNAL_LENSES } from './props.js';
 import { addStreetscape, cityTrees, parseX, nearestRoad } from './street.js';
 
@@ -301,6 +302,7 @@ function pavedMask(roads, bl) {
   for (const r of roads) if (r.t === 'pri' || r.t === 'sec') { g.lineWidth = (r.w + 9) * k; g.beginPath(); r.p.forEach((q, i) => { const [x, y] = P(q[0], q[1]); i ? g.lineTo(x, y) : g.moveTo(x, y); }); g.stroke(); }
   g.fillStyle = '#000';
   for (const line of A.split('\n')) { const f = line.split('|'); if (f[1] !== 'park' && f[1] !== 'gras' && f[1] !== 'pitc') continue; const p = dec(f[2]); if (p.length >= 3) poly(p, 0); }
+  g.fillStyle = g.strokeStyle = '#fff'; poly(GAS.site, 5); // no lawn around the pumps
   // soften the edges a little
   const c2 = document.createElement('canvas'); c2.width = c2.height = S; const g2 = c2.getContext('2d'); g2.filter = 'blur(1.5px)'; g2.drawImage(c, 0, 0);
   const t = new THREE.CanvasTexture(c2); t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping; t.colorSpace = THREE.NoColorSpace; t.flipY = false;
@@ -349,8 +351,8 @@ function buildGround(tex, roadMat, mask) {
   };
   const Y = { park: 0.004, gras: 0.006, pitc: 0.007, lot: 0.02, play: 0.008, wate: 0.009, swim: 0.009, sand: 0.008 };
   const byKind = {};
-  for (const line of A.split('\n')) {
-    const f = line.split('|'); const k = f[1]; const p = dec(f[2]); if (p.length < 3 || !mats[k]) continue;
+  for (const line of [...A.split('\n'), GAS.site]) { // the gas station's forecourt is asphalt from the pavement to the walls
+    const f = line === GAS.site ? null : line.split('|'); const k = f ? f[1] : 'lot'; const p = f ? dec(f[2]) : line; if (p.length < 3 || !mats[k]) continue;
     const tri = THREE.ShapeUtils.triangulateShape(p.map(q => new THREE.Vector2(q[0], q[1])), []);
     const o = byKind[k] || (byKind[k] = { pos: [], uv: [] });
     for (const t of tri) { const a = p[t[0]], b = p[t[1]], c = p[t[2]]; const cr = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]); for (const q of (cr < 0 ? [a, b, c] : [a, c, b])) { o.pos.push(q[0], Y[k], q[1]); o.uv.push(q[0] / 7, q[1] / 7); } }
@@ -377,7 +379,8 @@ export function buildWorld(scene, tex, quality) {
   const col = new Collision();
   const roads = parseRoads();
   const { grp: rg, roadMat, walkMat } = buildRoads(roads, tex); scene.add(rg);
-  const city = buildCity(roads, col, quality.small); scene.add(city.grp);
+  const culler = quality.small ? new InstanceCuller() : null; // phones: only what the camera sees
+  const city = buildCity(roads, col, quality.small); scene.add(city.grp); if (culler) city.facade.useCuller(culler);
   const bl = city.list, bmat = city.mat;
   wearMap(roads, bl, quality.small);
   const ground = buildGround(tex, roadMat, pavedMask(roads, bl)); scene.add(ground);
@@ -536,27 +539,29 @@ export function buildWorld(scene, tex, quality) {
   for (let i = 0; i < 6; i++) tryCar(XING[0] + (r() - 0.5) * 26, XING[1] + (r() - 0.5) * 26, r() * Math.PI * 2);
   const bysd = cars.slice().sort((a, b) => Math.hypot(a.x - XING[0], a.z - XING[1]) - Math.hypot(b.x - XING[0], b.z - XING[1]));
   for (let i = 0; i < Math.min(4, bysd.length); i += 1) if (i !== 1) bysd[i].burn = true;
+  const solid = c => { const K = CARS[c.kind], ca = Math.cos(c.a), sa = Math.sin(c.a), hw = K.wid / 2 + 0.05, hl = K.len / 2, corner = (dx, dz) => [c.x + dx * ca + dz * sa, c.z - dx * sa + dz * ca]; col.addPoly([corner(-hw, -hl), corner(hw, -hl), corner(hw, hl), corner(-hw, hl)]); };
   for (const c of cars) {
     c.kind = pickKind(r()); c.dirt = r(); if (c.burn) c.tilt = [(r() - 0.5) * 0.04, (r() - 0.5) * 0.06]; // wrecks sit a little crooked
-    const K = CARS[c.kind], ca = Math.cos(c.a), sa = Math.sin(c.a), hw = K.wid / 2 + 0.05, hl = K.len / 2, corner = (dx, dz) => [c.x + dx * ca + dz * sa, c.z - dx * sa + dz * ca];
-    col.addPoly([corner(-hw, -hl), corner(hw, -hl), corner(hw, hl), corner(-hw, hl)]);
+    solid(c);
   }
+  GAS_CARS.forEach((g, i) => { const c = { ...gasCar(g), c: carColors[(i * 3 + 1) % carColors.length], burn: false, haz: false, dirt: 0.3 + i * 0.2 }; cars.push(c); solid(c); });
   const fleet = buildCars(scene, cars, '', quality.small); fleet.update(START[0], START[1]);
-  const updateLOD = (px, pz, near) => { fleet.update(px, pz); city.facade.update(px, pz, near); wood.update(px, pz); };
+  const sees = culler ? (x, y, z, d) => culler.sees(x, y, z, d) : null, follow = (px, pz) => { fleet.update(px, pz, culler ? 24 : 45, sees); wood.update(px, pz); };
+  const updateLOD = (px, pz, near) => { city.facade.update(px, pz, near); follow(px, pz); };
   const fires = cars.filter(c => c.burn).map(c => ({ x: c.x, z: c.z }));
 
   // ---- trees: city inventory + OSM for trunks and species, lidar for the true size and for every private tree ----
   const cityT = [], inPlay = t => Math.hypot(t.x - PLAY_C[0], t.z - PLAY_C[1]) < PLAY_R + 80;
   for (const t of cityTrees(col, onRoad, r)) if (!onRoad(t[0], t[1])) cityT.push({ x: t[0], z: t[1], H: 4 + Math.min(12, t[2] / 4), ev: !!t[3] });
   for (const f of N.split('\n').map(l => l.split('|')).filter(f => f[0] === 'tree')) { const x = +f[1] / 2, z = +f[2] / 2; if (!cityT.some(t => (t.x - x) ** 2 + (t.z - z) ** 2 < 4)) cityT.push({ x, z, H: 8, ev: false }); }
-  const trees = mergeTrees(cityT, lidarTrees()).filter(t => !noTrees(t.x, t.z) && !onRoad(t.x, t.z) && !col.isBlocked(t.x, t.z));
+  const trees = mergeTrees(cityT, lidarTrees()).filter(t => !noTrees(t.x, t.z) && !onGasLot(t.x, t.z) && !onRoad(t.x, t.z) && !col.isBlocked(t.x, t.z));
   cityMap(bl, trees);
-  const wood = buildTrees(scene, trees, city.hedges.filter(h => !onRoad(h[0], h[1]) && !col.isBlocked(h[0], h[1])), SUN, quality.tree || 48);
+  const wood = buildTrees(scene, trees, [...city.hedges, ...GAS_HEDGE.map(([x, z]) => [x, z, Math.atan2(GAS.dir[0], GAS.dir[1]), 1.25])].filter(h => !onRoad(h[0], h[1]) && !col.isBlocked(h[0], h[1])), SUN, quality.tree || (culler ? 34 : 48), culler);
   for (const t of trees) if (inPlay(t)) col.addPoly([[t.x - 0.25, t.z - 0.25], [t.x + 0.25, t.z - 0.25], [t.x + 0.25, t.z + 0.25], [t.x - 0.25, t.z + 0.25]], false);
 
   // ---- street furniture from OSM: sidewalks, crossings, fences, canopies, poles & wires, hydro towers, hydrants, signs ----
-  addStreetscape(scene, { col, roads, onRoad, rng: r, X: XD, walkMat, PLAY_C, PLAY_R });
-  scene.add(buildGasStation(col)); // 5571 Yonge St (OSM), south-east of the intersection
+  addStreetscape(scene, { small: quality.small, col, roads, onRoad, rng: r, X: XD, walkMat, PLAY_C, PLAY_R });
+  scene.add(buildGasStation(col, quality.small)); // 5571 Yonge St (OSM), south-east of the intersection
   const clutter = placeClutter(scene, { col, onRoad, rng: r, near: [XING[0], XING[1] + 10, 140] }); // Poly Haven scans (CC0) against walls / at the curb
 
   // ---- boundary: concrete barriers + tape on roads crossing the ring ----
@@ -583,6 +588,12 @@ export function buildWorld(scene, tex, quality) {
   const named = []; for (const rd of roads) if (rd.name && rd.name !== 'Finch Bus Terminal') for (let i = 0; i < rd.p.length - 1; i++) named.push([rd.p[i][0], rd.p[i][1], rd.p[i + 1][0], rd.p[i + 1][1], rd.name]);
 
   const stats = { clutter: clutter.count, buildings: bl.length, heights: bl.stats, trees: wood.count, detail: city.detail };
-  return { stats, col, lamps, fires, bmat, signalMat, carsReady: fleet.ready, headsFl, poolFlMat, minimap: mm, mmS, named, cars, roads, onRoad, updateLOD };
+  // everything instanced that is left: small things disappear in the distance, poles and slabs do not
+  const FAR = { clutter: 60, hydrants: 90, furniture: 110, storefronts: 160 }, far = n => FAR[n] || 1e6, W = { loads: 0, cullView: null, sees, culler };
+  if (culler) {
+    culler.addAll(scene, far); clutter.ready.then(() => { culler.addAll(scene, far); W.loads++; }); fleet.ready.then(() => { W.loads++; });
+    W.cullView = (camera, ring) => { culler.look(camera, ring); follow(camera.position.x, camera.position.z); return culler.pack(); };
+  }
+  return Object.assign(W, { stats, col, lamps, fires, bmat, signalMat, carsReady: fleet.ready, headsFl, poolFlMat, minimap: mm, mmS, named, cars, roads, onRoad, updateLOD });
 }
 

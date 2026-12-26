@@ -4,10 +4,11 @@
 // Two levels of detail per building (bevelled `hi` near the player, big planes `lo` further away).
 import * as THREE from 'three';
 import { KIT } from './data_kit.js';
-import { WALL_LAYERS, TILE, WALL_OLD, wearTexture } from './pbr.js';
+import { WALL_LAYERS, WALL_OLD, WALL_SURF, wearTexture } from './pbr.js';
 
 const b64 = s => { const t = atob(s), a = new Uint8Array(t.length); for (let i = 0; i < t.length; i++) a[i] = t.charCodeAt(i); return a.buffer; };
-const cache = {};
+const cache = {}, W = 3.0; // nominal bay width of the modules, m
+const SILL = { punch: 0.64, grid: 0.6, brick: 0.43, ribbon: 1.42 }; // top of the wall under the window, m: where rain leaves dirt
 // decoded geometry of one module: position (m), normal, aPart = (part id, ambient occlusion)
 export function moduleGeometry(name, lod) {
   const key = name + lod; if (cache[key]) return cache[key];
@@ -38,36 +39,39 @@ export function layBays(pat, L) {
 
 export function kitMaterial(WA) {
   const m = new THREE.MeshStandardMaterial({ roughness: 0.82, metalness: 0 });
-  const U = { uKC: { value: WA.col }, uKM: { value: WA.mean } }; WA.ready.then(a => { U.uKC.value = a.col; });
+  const U = { uWC: { value: WA.col }, uWN: { value: WA.nor }, uWM: { value: WA.mean } }; WA.ready.then(a => { U.uWC.value = a.col; U.uWN.value = a.nor; });
   m.onBeforeCompile = sh => {
     Object.assign(sh.uniforms, U, wearTexture());
     sh.vertexShader = sh.vertexShader.replace('#include <common>', `#include <common>
-      attribute vec2 aPart; attribute vec3 iFrame; attribute vec3 iAcc; attribute vec3 iSlab; attribute vec2 iTex;
-      varying vec3 vKCol; varying vec4 vKP; varying vec3 vKW;`)
+      attribute vec2 aPart; attribute vec3 iFrame; attribute vec3 iAcc; attribute vec3 iSlab; attribute vec3 iTex;
+      varying vec3 vKCol; varying vec4 vKP; varying vec3 vKF; varying vec4 vKL;`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>
       { float p = aPart.x; vKCol = p < 0.5 ? instanceColor : p < 1.5 ? iFrame : p < 2.5 ? iAcc : iSlab;
-        vec4 kw = modelMatrix * instanceMatrix * vec4(position, 1.0); vKW = kw.xyz;
-        vec3 tx = normalize(vec3(instanceMatrix[0].x, 0.0, instanceMatrix[0].z)); vKP = vec4(p, aPart.y, dot(kw.xyz, tx), iTex.x); }`)
+        vec4 kw = modelMatrix * instanceMatrix * vec4(position, 1.0); vec3 ax = instanceMatrix[0].xyz; float sx = length(ax), sy = length(instanceMatrix[1].xyz), sz = length(instanceMatrix[2].xyz);
+        vKP = vec4(p, aPart.y, iTex.x, iTex.y);
+        /* metres along the wall (reveals run on into the depth), up it, and out of it */
+        vKF = vec3(dot(kw.xyz, ax / sx) + (abs(normal.x) > 0.7 ? position.z * sz : 0.0), kw.y, position.z * sz);
+        vKL = vec4(position.x * sx, position.y * sy, ${(W / 2).toFixed(2)} * sx, iTex.z * sy); }`)
       .replace('#include <color_vertex>', ''); /* the instance colour is applied by part, not to everything */
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
-      varying vec3 vKCol; varying vec4 vKP; varying vec3 vKW; ${WALL_OLD} uniform highp sampler2DArray uKC; uniform vec3 uKM[${WALL_LAYERS.length}];
-      float kh(vec2 p){ vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
-      float kn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(kh(i), kh(i + vec2(1, 0)), f.x), mix(kh(i + vec2(0, 1)), kh(i + vec2(1, 1)), f.x), f.y); }`)
+      varying vec3 vKCol; varying vec4 vKP; varying vec3 vKF; varying vec4 vKL; ${WALL_OLD} ${WALL_SURF} float gKW;`)
       .replace('#include <color_fragment>', `
-      { float part = floor(vKP.x + 0.5); vec3 c = vKCol; int layer = int(vKP.w + 0.5);
-        bool solid = part < 0.5 || part > 2.5;
-        if (solid) {
+      { float part = floor(vKP.x + 0.5); vec3 c = vKCol; int layer = int(vKP.z + 0.5); gKW = 0.0; gWT = vec3(0.0, 0.0, 1.0); gWR = part > 1.5 && part < 2.5 ? 0.16 : 0.42;
+        if (part < 0.5 || part > 2.5) { gKW = 1.0;
           if (part > 2.5) layer = ${WALL_LAYERS.indexOf('precast')};
-          float tl = layer == 0 ? ${TILE.brick.toFixed(2)} : layer == 1 ? ${TILE.stucco.toFixed(2)} : layer == 2 ? ${TILE.precast.toFixed(2)} : ${TILE.granite.toFixed(2)};
-          vec3 tc = pow(texture(uKC, vec3(vKP.z / tl, -vKW.y / tl, float(layer))).rgb, vec3(2.2)) / max(uKM[layer], vec3(0.02));
-          c *= mix(vec3(1.0), tc, layer == 0 ? 0.9 : 0.6);
-          /* rain streaks below ledges and broad soiling, so no two bays match */
-          c = wallOld(c, vec2(vKP.z, vKW.y), 0.0, 0.0, 0.8) * (1.0 - 0.1 * kn(vec2(vKP.z * 0.11, vKW.y * 0.13) + 4.0));
+          /* panels are one bay wide: the joint runs between two instances (brick has none); the storey joint is modelled */
+          vec2 P = layer == ${WALL_LAYERS.indexOf('brick')} ? vec2(0.0) : vec2(2.0 * vKL.z, 50.0);
+          c = wallSurf(c, layer, vKF.xy, vec2(vKL.x + vKL.z, vKL.y + 20.0), P, vKP.w * 37.0);
+          /* runs of dirt start at the ends of the window sill and along it */
+          float led = vKL.w - vKL.y; if (vKL.w < 0.01 || abs(vKL.x) > vKL.z * 0.72) led = -1.0;
+          c = wallOld(c, vKF.xy, 0.0, 0.0, wallDirt(layer), led);
         }
         c *= mix(0.62, 1.0, vKP.y); /* baked occlusion also darkens direct light in the deepest corners */
         diffuseColor.rgb = c; }`)
-      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = vKP.x > 1.5 && vKP.x < 2.5 ? 0.16 : vKP.x > 0.5 && vKP.x < 1.5 ? 0.42 : 0.84;')
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = gWR;')
       .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nmetalnessFactor = vKP.x > 0.5 && vKP.x < 1.5 ? 0.35 : vKP.x > 1.5 && vKP.x < 2.5 ? 0.25 : 0.0;')
+      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+        if (gKW > 0.5) { vec3 up = (viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz; if (abs(dot(up, normal)) < 0.8) { vec3 T = normalize(cross(up, normal)); normal = normalize(normal + T * gWT.x + cross(normal, T) * gWT.y); } }`)
       .replace('#include <opaque_fragment>', 'outgoingLight *= min(1.0, 4.0 / max(max(outgoingLight.r, max(outgoingLight.g, outgoingLight.b)), 1e-4)); /* one runaway specular pixel becomes a glow over half the frame */\n#include <opaque_fragment>')
       .replace('#include <aomap_fragment>', '#include <aomap_fragment>\nreflectedLight.indirectDiffuse *= mix(0.45, 1.0, vKP.y); reflectedLight.indirectSpecular *= mix(0.25, 1.0, vKP.y);');
   };
@@ -86,13 +90,13 @@ export class FacadeSet {
     const root = new THREE.Group(); root.name = 'facade'; this.sets = [];
     const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), p = new THREE.Vector3(), s = new THREE.Vector3();
     const mesh = (name, lod, L) => {
-      const n = L.length, M = new Float32Array(n * 16), W = new Float32Array(n * 3), F = new Float32Array(n * 3), A = new Float32Array(n * 3), S = new Float32Array(n * 3), T = new Float32Array(n * 2);
+      const n = L.length, M = new Float32Array(n * 16), W = new Float32Array(n * 3), F = new Float32Array(n * 3), A = new Float32Array(n * 3), S = new Float32Array(n * 3), T = new Float32Array(n * 3);
       L.forEach((e, i) => {
         m4.compose(p.set(e[0], e[1], e[2]), q.setFromAxisAngle(up, e[3]), s.set(e[4], e[5], e[6])).toArray(M, i * 16);
-        const k = e[7]; k.wall.toArray(W, i * 3); k.frame.toArray(F, i * 3); k.acc.toArray(A, i * 3); k.slab.toArray(S, i * 3); T[i * 2] = k.layer;
+        const k = e[7]; k.wall.toArray(W, i * 3); k.frame.toArray(F, i * 3); k.acc.toArray(A, i * 3); k.slab.toArray(S, i * 3); T[i * 3] = k.layer; T[i * 3 + 1] = (e[0] * 0.371 + e[1] * 0.713 + e[2] * 0.529) % 1; T[i * 3 + 2] = SILL[name] || 0;
       });
       const g0 = moduleGeometry(name, lod), g = new THREE.BufferGeometry(), at = (a, k) => new THREE.InstancedBufferAttribute(a, k); g.setIndex(g0.index); for (const k in g0.attributes) g.setAttribute(k, g0.attributes[k]);
-      g.setAttribute('iFrame', at(F, 3)); g.setAttribute('iAcc', at(A, 3)); g.setAttribute('iSlab', at(S, 3)); g.setAttribute('iTex', at(T, 2));
+      g.setAttribute('iFrame', at(F, 3)); g.setAttribute('iAcc', at(A, 3)); g.setAttribute('iSlab', at(S, 3)); g.setAttribute('iTex', at(T, 3));
       const im = new THREE.InstancedMesh(g, this.mat, 0); im.instanceMatrix = at(M, 16); im.instanceColor = at(W, 3); im.count = n;
       im.receiveShadow = true; im.castShadow = false; im.computeBoundingSphere(); im.matrixAutoUpdate = false; return im;
     };
@@ -105,13 +109,19 @@ export class FacadeSet {
       hi.visible = false; root.add(hi); this.sets.push(set);
     }
     for (const f of far.values()) { f.im = mesh(f.name, 'lo', f.L); f.full = f.im.instanceMatrix.array.slice(); root.add(f.im); }
-    return root;
+    this.far = [...far.values()]; return root;
+  }
+  // phones, see cull.js. A building already shown in detail has its far instances collapsed: start again from the full set
+  useCuller(c) {
+    for (const f of this.far) { f.im.instanceMatrix.array.set(f.full); f.it = c.add(f.im, { facing: true }); }
+    for (const s of this.sets) if (s.hi.visible) for (const { f, at, n } of s.lo) f.it.hidden.fill(1, at, at + n);
+    for (const s of this.sets) for (const im of s.hi.children) { const it = c.add(im, { facing: true }); it.group = s.hi; }
   }
   // called every ~0.5 s with the player position
   update(px, pz, near = 120) {
     for (const s of this.sets) {
       const d = Math.hypot(s.x - px, s.z - pz) - s.r, on = d < (s.hi.visible ? near + 12 : near); if (on === s.hi.visible) continue; s.hi.visible = on;
-      for (const { f, at, n } of s.lo) { const A = f.im.instanceMatrix; if (on) A.array.fill(0, at * 16, (at + n) * 16); else A.array.set(f.full.subarray(at * 16, (at + n) * 16), at * 16); A.needsUpdate = true; }
+      for (const { f, at, n } of s.lo) { if (f.it) { f.it.hidden.fill(on ? 1 : 0, at, at + n); continue; } const A = f.im.instanceMatrix; if (on) A.array.fill(0, at * 16, (at + n) * 16); else A.array.set(f.full.subarray(at * 16, (at + n) * 16), at * 16); A.needsUpdate = true; }
     }
   }
 }

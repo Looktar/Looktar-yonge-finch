@@ -37,6 +37,8 @@ src/buildings.js   建筑解析 + 分风格立面 shader + 阳台/招牌/雨篷/
 src/facade.js      立面模块实例化（近细远简）、开间排列 layBays()；模块数据 data_kit.js 由 tools/blender_facade.py 生成
 src/trees.js       有叶的树和绿篱（叶片卡片、风、远近两级）；树的位置大小来自 data_tl.js
 src/world.js       碰撞网格、道路、地面、路灯、信号灯、车、树、边界、小地图；调用 buildCity()
+src/cull.js        手机用的实例剔除 InstanceCuller：视锥、距离、背面模块；阴影重画那一帧保留四周一圈
+src/gas.js         加油站 5571 Yonge（虚构品牌 FINCH FUEL）：GAS.site 地块、雨棚、加油机、价格立柱、GAS_CARS；便利店门面在 shops.js 的 FRONTS（b: 60）
 src/street.js      人行道、斑马线、围栏、电线杆、高压塔、消防栓、站牌；nearestRoad()
 src/fx.js          粒子、实拍天空 photoSky() / loadSky()（后备 makeSky()）、太阳 SUN、合成音效 Sfx
 src/zombie.js      Mixamo 骨骼角色（只用 Soldier）加载/僵尸化/程序化姿态
@@ -49,7 +51,7 @@ src/shops_yonge.js Yonge 街南北两段的商铺：YONGE_FRONTS（at: [x0, x1] 
 src/touch.js       手机触控
 src/index.html     菜单/HUD/触控层/CSS
 src/pbr.js         Poly Haven CC0 实景扫描贴图：地面（草/混凝土按铺装遮罩混合）、路面材质、墙面贴图数组
-tools/             pack_weapons.py（枪模打包）、blender_cars.py（车模打包）、build_wear.py（磨损遮罩 dist/tex/wear.webp）、build_sky.py（天空 dist/tex/sky.webp）、build_lidar.py（激光雷达 → data_h.js 楼高 / data_tl.js 树）、blender_facade.py（需 pip install bpy → data_kit.js）；结果已提交，平时不用跑
+tools/             pack_weapons.py（枪模打包）、blender_cars.py（车模打包）、build_wear.py（磨损遮罩 dist/tex/wear.webp）、build_sky.py（天空 dist/tex/sky.webp）、build_walls.py（墙面贴图 brick / stucco / precast / granite，512 和 1k）、build_lidar.py（激光雷达 → data_h.js 楼高 / data_tl.js 树）、blender_facade.py（需 pip install bpy → data_kit.js）；结果已提交，平时不用跑
 src/data_*.js      OSM 建筑(b)、道路(r)、区域+节点(a)、街景线/massing/缺失建筑(x)、行道树(t)
 dist/              构建产物 + 角色 json（.glb 转内嵌 glTF，artifact 服务器不收 .glb）；game.js 不提交
 dist/tex/          PBR 贴图（1k 地面、512 墙面，约 3 MB）
@@ -73,6 +75,12 @@ tests/e2e/shots.mjs  固定机位截图（shops* 是商铺，car-<车型>-front|
 - 塔楼外观在 buildings.js 的 `LOOKS` 里逐栋写（开间排列、墙 / 楼板 / 窗框 / 玻璃颜色），名单内 330 m 以内用立面模块；楼高以 `data_h.js` 实测为准（D-25）。
 - `THREE.Color('#hex')` 已经是线性值，不要再调 `convertSRGBToLinear()`。
 - 截图脚本要用手动渲染 + `toDataURL`（软件渲染下 `page.screenshot` 会超时），见 docs/RESEARCH-visuals.md 末尾。
+
+## 手机性能（D-38）
+- 手机走 `quality.small`：`W.cullView()` 每帧打包可见实例；新增的大批量实例要 `culler.add()`，会动的设 `userData.dynamic`。
+- 阴影图不是每帧重画（`cullTick()`），会动的东西在手机上没有实时影子，僵尸用 `blobs`。
+- 不要切换灯的 `visible`（会触发全部着色器重编译），改 `intensity`。不要同步 `readPixels`。
+- 手机中画质的目标：平常一帧约 200 次调用、140 万三角形以内。
 
 ## 关键约定
 - 坐标：x = 东，z = 南；原点 lat0 = 43.78060、lon0 = -79.41550；路口 XING = (-3, 92)；出生点 START = (-6, 128)。
