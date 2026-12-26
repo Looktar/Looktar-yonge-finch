@@ -42,20 +42,23 @@ src/fx.js          粒子、黄昏天空 makeSky()、太阳 SUN、合成音效 S
 src/zombie.js      Mixamo 骨骼角色（只用 Soldier）加载/僵尸化/程序化姿态
 src/kit.js         零件库（照 Saltline）：倒角盒、旋转体、带孔挤出、管线；顶点 AO + 边缘磨损；按材质合并
 src/surf.js        程序贴图：噪声库 + 材质家族（阳极氧化、磷化钢、聚合物、橡胶、布料、油漆、混凝土），开局烘焙；kitMaterial() 三向投影 + 边缘磨损 + 雨珠
-src/weapons.js     步枪（零件库 162 件）/霰弹/手枪视图模型
+src/weapons.js     三把枪的骨骼动画模型（dist/models/w_*.glb）：RIGS 表里是帧区间、枪口、瞄具、声音事件
+src/cars.js        六种车的加载、车漆 / 玻璃材质、近远两级实例化（dist/models/cars.glb）
+src/shops.js       路口四角商铺：FRONTS 逐个临街面（x 从观看者左侧量起，米）、SHOP_SIGNS 招牌、室内
 src/touch.js       手机触控
 src/index.html     菜单/HUD/触控层/CSS
 src/pbr.js         Poly Haven CC0 实景扫描贴图：地面（草/混凝土按铺装遮罩混合）、路面材质、墙面贴图数组
-tools/             build_lidar.py（激光雷达 → data_h.js 楼高 / data_tl.js 树）、blender_facade.py（需 pip install bpy → data_kit.js）；结果已提交，平时不用跑
+tools/             pack_weapons.py（枪模打包）、blender_cars.py（车模打包）、build_wear.py（磨损遮罩 dist/tex/wear.webp）、build_lidar.py（激光雷达 → data_h.js 楼高 / data_tl.js 树）、blender_facade.py（需 pip install bpy → data_kit.js）；结果已提交，平时不用跑
 src/data_*.js      OSM 建筑(b)、道路(r)、区域+节点(a)、街景线/massing/缺失建筑(x)、行道树(t)
 dist/              构建产物 + 角色 json（.glb 转内嵌 glTF，artifact 服务器不收 .glb）；game.js 不提交
 dist/tex/          PBR 贴图（1k 地面、512 墙面，约 3 MB）
 docs/RESEARCH-visuals.md  画面对标研究和改动清单
 assets/            原始 Soldier.glb / Michelle.glb
 test/              模型测试页
-tests/unit/        Vitest：车模几何（法线、尺寸、轮胎贴地）、手感（后坐力回正、低帧率稳定）
+tests/unit/        Vitest：车模（尺寸、轮胎贴地、朝向）、商铺（开洞不重叠、招牌齐全）、武器换弹、手感（后坐力回正、低帧率稳定）
 tests/e2e/smoke.mjs  Playwright 冒烟测试
-tests/e2e/shots.mjs  固定机位截图（--stats 只统计三角形；最多同时跑两个）
+tests/e2e/guns.mjs   武器动作对照图（握持、开火、换弹各阶段）
+tests/e2e/shots.mjs  固定机位截图（shops* 是商铺，car-<车型>-front|rear 是车的近景）（--stats 只统计三角形；最多同时跑两个）
 .github/           CI、Pages 发布、Issue / PR 模板
 ```
 
@@ -63,6 +66,7 @@ tests/e2e/shots.mjs  固定机位截图（--stats 只统计三角形；最多同
 - 中/高画质：N8AO 环境光遮蔽 + SMAA；低画质都关（手机默认是中，见 D-24）。`QUAL` 里的 `ao`、`aa`。
 - 立面 shader（buildings.js）：墙面贴图数组按风格选层（砖/灰泥/预制混凝土/花岗岩），除以平均色只加细节；窗户用室内映射（每格一个房间，有视差），玻璃是电介质，镀膜玻璃（GLASS/RIB/NAC）带金属度。
 - 地面：`pavedMask()` 画出铺装区域（非独立屋的建筑周边、主干道两侧），其余是草；OSM 草地/公园强制为草。
+- 做旧：`WEAR`（pbr.js）= 磨损贴图 `uWear`（R 旧沥青 30 m、G 掉漆 / 污渍、B 雨水流痕）+ 痕迹图 `uTrk`（world.js `wearMap`：R 车辙、G 路边和墙根的泥、B 滴油）；平涂材质用 `wornMaterial()`，墙面用 `wallOld()`。
 - 路缘石：每条路两侧 15 cm，跨过别的车道处断开（world.js 的 `cover` 栅格）。
 - 塔楼外观在 buildings.js 的 `LOOKS` 里逐栋写（开间排列、墙 / 楼板 / 窗框 / 玻璃颜色），名单内 330 m 以内用立面模块；楼高以 `data_h.js` 实测为准（D-25）。
 - `THREE.Color('#hex')` 已经是线性值，不要再调 `convertSRGBToLinear()`。

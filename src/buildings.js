@@ -5,6 +5,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { buildStorefronts } from './storefront.js';
+import { buildShops, frontsOf } from './shops.js';
 import { B } from './data_b.js';
 import { HM, BX } from './data_x.js';
 import { nearestRoad } from './street.js';
@@ -197,7 +198,7 @@ class GB {
   constructor() { this.P = []; this.N = []; this.F = []; this.I = []; this.Cc = []; this.A = []; }
   // poly: array of [x,y,z,u,v]; n: expected outward normal (orientation is fixed to match it)
   face(poly, n, inf, col, acc) {
-    const top = Math.abs(n[1]) < 0.5 ? 8 * Math.round(4 * Math.max(...poly.map(q => q[4]))) : 0; // upper edge of a wall, packed above the flag: dirt runs down from it
+    const top = Math.abs(n[1]) < 0.5 ? 8 * Math.round(4 * (inf[4] || Math.max(...poly.map(q => q[4])))) : 0; // upper edge of a wall, packed above the flag: dirt runs down from it
     const a = poly[0], b = poly[1], c = poly[2];
     const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2], vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
     const cx = uy * vz - uz * vy, cy = uz * vx - ux * vz, cz = ux * vy - uy * vx;
@@ -223,7 +224,7 @@ function capTris(p) { return THREE.ShapeUtils.triangulateShape(p.map(q => new TH
 
 // ---------- shop sign atlas ----------
 export const SIGNS = [
-  ['SHOPPERS DRUG MART', '#c8102e', '#ffffff'], ['H MART  한아름', '#d0202a', '#ffffff'], ['CIRCLE K', '#d52b1e', '#ffffff'], ['FINCH STATION', '#2a2c30', '#ffffff', '#da251d'],
+  ['SHOPPERS DRUG SMART', '#c8102e', '#ffffff'], ['HI MART  한가득', '#d0202a', '#ffffff'], ['CIRCLE Q', '#d52b1e', '#ffffff'], ['FINCH STATION', '#2a2c30', '#ffffff', '#da251d'],
   ['Finch GO Bus Terminal', '#1f7a3f', '#ffffff'], ['FINCH BUS TERMINAL', '#2a2c30', '#ffffff', '#da251d'], ['서울갈비 KOREAN BBQ', '#111111', '#ffd23f'], ['نان  PERSIAN BAKERY', '#11706f', '#ffffff'],
   ['PHO 88', '#f4f1ea', '#c3201f'], ['BUBBLE TEA 奶茶', '#f06292', '#ffffff'], ['DENTAL 치과', '#f6f7f9', '#1559a8'], ['OPTICAL', '#f3f3f3', '#121212'],
   ['PHARMACY 약국', '#0f7a3c', '#ffffff'], ['SUSHI 寿司', '#14284b', '#ffffff'], ['KABOB کباب', '#6b1420', '#f2c14e'], ['노래방 KARAOKE', '#0c0c10', '#ff3bd4'],
@@ -471,7 +472,7 @@ export function facadeMaterial() {
 
 // ---------- build ----------
 const KIT_R = 330; // metres from the intersection within which the listed buildings get modelled facades
-export function buildCity(roads, col) {
+export function buildCity(roads, col, small = false) {
   const list = parseBuildings();
   const r = rng(99);
   for (const b of list) assignStyle(b, r);
@@ -479,7 +480,7 @@ export function buildCity(roads, col) {
   const white = new THREE.Color(1, 1, 1);
   const balcSlab = [], balcRail = [], awnings = [], signs = [], shopFronts = [];
   const fronts = ['pri', 'sec', 'ter'];
-  const usedSign = new Set();
+  const usedSign = new Set(), corner = new Map(); // corner: frontages modelled one by one (shops.js)
 
   for (const b of list) {
     const p = b.p, y0 = b.mh, H = b.H, seed = Math.floor(r() * 1000) + 0.5;
@@ -503,6 +504,7 @@ export function buildCity(roads, col) {
       const lim = b.st === ST.RET ? 30 : (nr.road.t === 'pri' ? 24 : 16);
       if (facing > 0.55 && gap < lim) e.front = true;
     }
+    const own = frontsOf(+b.id); if (own.length) { for (const e of edges) if (e) e.front = false; for (const f of own) { const e = edges[f.edge]; e.own = true; e.H = H; e.b = b; e.seed = seed; corner.set(f, e); } b.noSigns = true; usedSign.add(b); }
     const wallTop = (x, z) => {
       if (!b.crown) return H;
       const th = b.crown.dir * Math.PI / 180, dx = Math.sin(th), dz = -Math.cos(th);
@@ -543,7 +545,7 @@ export function buildCity(roads, col) {
     };
     // walls
     for (const e of edges) {
-      if (!e) continue;
+      if (!e || e.own) continue;
       const nn = [e.nx, 0, e.nz]; const ta = wallTop(e.a[0], e.a[1]), tq = wallTop(e.q[0], e.q[1]);
       const inf = [seed, b.st, e.front ? 1 : 0, b.fh];
       let yb = pod ? pod.h : y0;
@@ -705,10 +707,14 @@ export function buildCity(roads, col) {
     signs.push({ e: be, s0, s1: s0 + w, y0: y1 - hgt, y1, id });
   }
 
+  const shops = buildShops(corner, (e, x0, x1, y0, y1, f, h) => { // x runs from the edge's far end, see Front in shops.js
+    const P = x => [e.q[0] - e.tx * x, e.q[1] - e.tz * x], a = P(x0), q = P(x1), u = x => e.u0 + e.L - x;
+    gb.face([[a[0], y0, a[1], u(x0), y0], [q[0], y0, q[1], u(x1), y0], [q[0], y1, q[1], u(x1), y1], [a[0], y1, a[1], u(x0), y1]], [e.nx, 0, e.nz], [e.seed, f.wall[0], 2, 3, h], C(f.wall[1]), new THREE.Color(1, 1, 1));
+  }, (F, x0, x1, z0, z1) => col.addPoly([[x0, z0], [x1, z0], [x1, z1], [x0, z1]].map(([x, z]) => { const p = F.at(x, 0, z); return [p[0], p[2]]; }), false), small);
   const geo = gb.geometry();
   const mat = facadeMaterial();
   const mesh = new THREE.Mesh(geo, mat); mesh.matrixAutoUpdate = false; mesh.castShadow = true; mesh.receiveShadow = true;
-  const grp = new THREE.Group(); grp.add(mesh);
+  const grp = new THREE.Group(); grp.add(mesh, shops);
 
   // balconies: one instanced slab mesh + one instanced glass-rail mesh
   const box = new THREE.BoxGeometry(1, 1, 1);

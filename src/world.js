@@ -369,7 +369,7 @@ export function buildWorld(scene, tex, quality) {
   const col = new Collision();
   const roads = parseRoads();
   const { grp: rg, roadMat, walkMat } = buildRoads(roads, tex); scene.add(rg);
-  const city = buildCity(roads, col); scene.add(city.grp);
+  const city = buildCity(roads, col, quality.small); scene.add(city.grp);
   const bl = city.list, bmat = city.mat;
   wearMap(roads, bl, quality.small);
   const ground = buildGround(tex, roadMat, pavedMask(roads, bl)); scene.add(ground);

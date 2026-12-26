@@ -16,7 +16,15 @@ export const VIEWS = {
   close: { x: 52, z: 84, yaw: -2.2, pitch: 0.35 },
   nac: { x: -14, z: 60, yaw: 1.5, pitch: 0.3 },
   finchE: { x: 60, z: 75, yaw: -1.35, pitch: 0.18 },
-  street: { x: -22, z: 170, yaw: 0.05, pitch: 0.06 },
+  street: { x: -11, z: 172, yaw: 0.05, pitch: 0.06 },
+  shopsSW: { x: -4, z: 138, yaw: 1.45, pitch: 0.12 },
+  shopsSW2: { x: 0, z: 160, yaw: 1.6, pitch: 0.12 },
+  shopsSWn: { x: -7, z: 119, yaw: 1.5, pitch: 0.12 },
+  shopsSE: { x: 10, z: 108, yaw: -1.4, pitch: 0.12 },
+  shopsSEn: { x: 27, z: 86, yaw: 2.9, pitch: 0.12 },
+  shopsNE: { x: -9, z: -6, yaw: -1.75, pitch: 0.12 },
+  shopsNE2: { x: -1, z: 34, yaw: -1.45, pitch: 0.12 },
+  shopsN: { x: 2, z: 66, yaw: -1.5, pitch: 0.12 },
 };
 const args = process.argv.slice(2), flag = k => (args.find(a => a.startsWith('--' + k)) || '').split('=')[1];
 const out = path.resolve(args[0] || 'test-results/shots'), names = args[1] && !args[1].startsWith('--') ? args[1].split(',') : Object.keys(VIEWS);

@@ -13,6 +13,7 @@ import { Feel, TUNE as FEEL } from './feel.js';
 import { buildWorld, makeTextures, EXT, CELL, GN, PLAY_C, PLAY_R, START, rng } from './world.js';
 import { Particles, makeSky, Sfx, SUN } from './fx.js';
 import { carU } from './cars.js';
+import { TREE_T } from './trees.js';
 import { loadZombieAssets, ZombieActor, zombiePose } from './zombie.js';
 import { isTouch, initTouch } from './touch.js';
 import { initSurf } from './surf.js';
@@ -615,7 +616,7 @@ function ambient(dt, t) {
   for (const l of lampLights) if (l.userData.f) l.intensity = Math.random() < 0.15 ? 0 : 16;
   const fk = Math.random() < 0.12 ? 0.05 : 1; W.headsFl.material.emissiveIntensity = 3.5 * fk; W.poolFlMat.opacity = 0.22 * fk;
   W.signalMat.emissiveIntensity = (Math.floor(t * 1.1) % 2) ? 5 : 0.2;
-  carU.uBlink.value = Math.floor(t * 1.6) % 2;
+  carU.uBlink.value = Math.floor(t * 1.6) % 2; TREE_T.value = t;
   // fires
   W.fires.forEach((f, i) => {
     fireLights[i].intensity = 30 + Math.sin(t * 17 + i) * 8 + Math.random() * 14;

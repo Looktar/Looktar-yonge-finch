@@ -4,7 +4,6 @@ import { parseBuildings, lidarTable, LOOKS } from '../../src/buildings.js';
 import { layBays, moduleGeometry, BAYS } from '../../src/facade.js';
 import { KIT } from '../../src/data_kit.js';
 import { lidarTrees, mergeTrees } from '../../src/trees.js';
-import { carGeoms, clusterLOD } from '../../src/cars.js';
 
 const list = parseBuildings(), tris = g => (g.index ? g.index.count : g.attributes.position.count) / 3;
 
@@ -37,8 +36,4 @@ describe('trees', () => {
   const L = lidarTrees();
   it('are all inside the mapped area with plausible sizes', () => { expect(L.length).toBeGreaterThan(2000); for (const t of L) { expect(Math.hypot(t.x, t.z - 60)).toBeLessThan(540); expect(t.H).toBeGreaterThan(2); expect(t.H).toBeLessThan(35); expect(t.r).toBeGreaterThan(0); } });
   it('a city tree next to a measured crown takes its size and is not planted twice', () => { const out = mergeTrees([{ x: 1, z: 1, H: 5, ev: false }, { x: 50, z: 50, H: 5, ev: true }], [{ x: 2, z: 2, H: 12, r: 3 }]); expect(out).toHaveLength(2); expect(out[0]).toMatchObject({ x: 1, z: 1, H: 12, r: 3 }); expect(out[1]).toMatchObject({ H: 5, ev: true }); });
-});
-
-it('far car bodies keep their outline with far fewer triangles', () => {
-  for (const k of ['sedan', 'suv', 'hatch']) { const g = carGeoms(k).body, f = clusterLOD(g, 0.2); expect(tris(f)).toBeLessThan(tris(g) * 0.45); const span = q => { const s = new Set(q.index ? q.index.array : [...Array(q.attributes.position.count).keys()]); let lo = 1e9, hi = -1e9; for (const i of s) { const z = q.attributes.position.getZ(i); lo = Math.min(lo, z); hi = Math.max(hi, z); } return hi - lo; }; expect(Math.abs(span(f) - span(g))).toBeLessThan(0.25); }
 });

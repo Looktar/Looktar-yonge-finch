@@ -12,6 +12,9 @@
 | 角色模型 Soldier（`assets/`、`dist/Soldier.json`、`dist/chars/`；Michelle 自 v0.6.0 起不再使用） | three.js 示例里的 Mixamo 角色 | Mixamo 条款 |
 | 地面、路面、墙面贴图（`dist/tex/`：沥青、扫帚纹混凝土、草、红砖、灰泥、预制混凝土、花岗岩） | [Poly Haven](https://polyhaven.com) | CC0 |
 | 街边杂物模型（`dist/models/`：垃圾袋、旧轮胎、油桶、水泥袋、金属垃圾桶、电箱 ×2、空调外机），由 `tools/fetch_polyhaven.py` 下载并压缩 | [Poly Haven](https://polyhaven.com/models) | CC0 |
+| 枪械、手套、手臂模型和动画（`dist/models/w_*`）："fps animated carbine"、"shotgun animated"、"fps pistol Animated"，由 `tools/pack_weapons.py` 重新打包（合并手臂贴图、压缩、去掉多余数据） | bumstrum，Sketchfab：[步枪](https://sketchfab.com/3d-models/62977bb4c53047a185b9f3a0cdf56b87)、[霰弹枪](https://sketchfab.com/3d-models/226237e0f49c4f69a9fc5a78df6a236c)、[手枪](https://sketchfab.com/3d-models/a8cdd6c2e936484aaf67e1786c8320d9) | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
+| 汽车模型（`dist/models/cars*`）："Generic passenger car pack"，由 `tools/blender_cars.py` 处理（改尺寸、分离车漆颜色、加安省车牌、合并图集、做远处简化版） | comrade1280，[Sketchfab](https://sketchfab.com/3d-models/20f9af9b8a404d5cb022ac6fe87f21f5) | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
+| 磨损遮罩（`dist/tex/wear.webp`）：旧沥青航拍、掉漆混凝土两张扫描 + 自制雨水流痕，由 `tools/build_wear.py` 合成 | [Poly Haven](https://polyhaven.com)：aerial_asphalt_01、painted_concrete | CC0 |
 | 环境光遮蔽 | [N8AO](https://github.com/N8python/n8ao) | CC0 |
 | 渲染引擎 | [three.js](https://threejs.org) | MIT |
 | 字体 Oswald、Barlow Condensed、Noto Sans SC | Google Fonts | SIL OFL |

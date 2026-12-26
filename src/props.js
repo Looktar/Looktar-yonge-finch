@@ -16,8 +16,8 @@ function mats() {
     hole: new THREE.MeshStandardMaterial({ color: 0x0b0b0a, roughness: 0.95 }),
     red: kitMaterial('paint', { color: 0xa8141a, scale: 5, wear: 1, wearColor: 0x6a5a4c, wearRough: 0.7, wearMetal: 0.3, ground: 0.12 }),
     silver: kitMaterial('paint', { color: 0xb8bcbe, scale: 5, wear: 0.8, wearColor: 0x4a3a2c, wearRough: 0.7, wearMetal: 0.2 }),
-    steelGrey: kitMaterial('paint', { color: 0x4a5257, scale: 3, wear: 0.9, wearColor: 0x8c8f90, wearRough: 0.35, wearMetal: 1, ground: 0.18 }),
-    darkGrey: kitMaterial('paint', { color: 0x2c3134, scale: 3, wear: 0.9, wearColor: 0x7c7f80, wearRough: 0.35, wearMetal: 1, ground: 0.15 }),
+    steelGrey: kitMaterial('satin', { color: 0x4a5257, scale: 6, wear: 0.35, wearColor: 0x8c8f90, wearRough: 0.35, wearMetal: 1, ground: 0.18 }),
+    darkGrey: kitMaterial('satin', { color: 0x2c3134, scale: 6, wear: 0.3, wearColor: 0x7c7f80, wearRough: 0.35, wearMetal: 1, ground: 0.15 }),
     green: kitMaterial('paint', { color: 0x1e5b3a, scale: 3, wear: 1, wearColor: 0x8c8f90, wearRough: 0.35, wearMetal: 1, ground: 0.15 }),
     blue: kitMaterial('paint', { color: 0x1f4f9a, scale: 3, wear: 0.6, wearColor: 0xc0c4c8, wearRough: 0.4, wearMetal: 0 }),
     yellow: new THREE.MeshStandardMaterial({ color: 0xffc21a, roughness: 0.35, emissive: 0x3a2600 }), // retro-reflector
