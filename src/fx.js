@@ -42,13 +42,14 @@ export class Particles {
 }
 
 // ---------- dusk sky ----------
-// sun low in the west-south-west (azimuth ~240 deg, ~7 deg above the horizon): late-November sunset in Toronto
+// sun low in the west-south-west (azimuth ~240 deg, ~7 deg above the horizon): an early-October evening, trees still in leaf (D-28)
 export const SUN = (() => { const az = 240 * Math.PI / 180, el = 7 * Math.PI / 180; return new THREE.Vector3(Math.sin(az) * Math.cos(el), Math.sin(el), -Math.cos(az) * Math.cos(el)).normalize(); })();
-export function makeSky() {
+// gain < 1 for the visible dome only: a camera exposed for the street still holds colour in the sky
+export function makeSky(gain = 1) {
   const m = new THREE.ShaderMaterial({
-    side: THREE.BackSide, depthWrite: false, fog: false, uniforms: { uSun: { value: SUN.clone() } },
+    side: THREE.BackSide, depthWrite: false, fog: false, uniforms: { uSun: { value: SUN.clone() }, uGain: { value: gain } },
     vertexShader: 'varying vec3 vD; void main(){ vD=normalize(position); gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }',
-    fragmentShader: `varying vec3 vD; uniform vec3 uSun;
+    fragmentShader: `varying vec3 vD; uniform vec3 uSun; uniform float uGain;
       /* Apple GPUs return NaN for pow() of a value a hair below zero; one NaN texel in the sky is blurred by PMREM over */
       /* the whole environment map and every PBR surface sampling it goes black, so the inputs are clamped and the */
       /* output is scrubbed bit-wise (isnan() can be optimised away by fast math) */
@@ -84,6 +85,7 @@ export function makeSky() {
         /* warm haze band hugging the horizon */
         c = mix(c, hor * 1.05, (1.0 - smoothstep(0.0, 0.06, y)) * 0.6);
         if (y < 0.0) c = mix(hor * 0.8, vec3(0.16, 0.14, 0.15), smoothstep(0.0, -0.2, y));
+        if (uGain < 1.0) { float sl = dot(c, vec3(0.3, 0.59, 0.11)); c = max(mix(vec3(sl), c, 1.35), 0.0) * mix(uGain, 1.0, smoothstep(1.2, 4.0, sl)); }
         gl_FragColor = vec4(fin(c.r), fin(c.g), fin(c.b), 1.0);
       }`,
   });

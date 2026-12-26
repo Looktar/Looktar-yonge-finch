@@ -140,3 +140,14 @@ export function carPaint(seams) {
   return m;
 }
 
+// cheap LOD: vertices are snapped to a grid (one representative per cell and facing) and collapsed triangles dropped
+export function clusterLOD(g, cell) {
+  const P = g.attributes.position, N = g.attributes.normal, map = new Map(), rep = new Uint32Array(P.count);
+  for (let i = 0; i < P.count; i++) {
+    const nx = N.getX(i), ny = N.getY(i), nz = N.getZ(i), ax = Math.abs(nx), ay = Math.abs(ny), az = Math.abs(nz), f = ay > ax && ay > az ? (ny > 0 ? 0 : 1) : ax > az ? (nx > 0 ? 2 : 3) : nz > 0 ? 4 : 5;
+    const k = Math.round(P.getX(i) / cell) + ',' + Math.round(P.getY(i) / cell) + ',' + Math.round(P.getZ(i) / cell) + ',' + f; if (!map.has(k)) map.set(k, i); rep[i] = map.get(k);
+  }
+  const src = g.index ? g.index.array : null, n = src ? src.length : P.count, out = [], seen = new Set();
+  for (let i = 0; i < n; i += 3) { const a = rep[src ? src[i] : i], b = rep[src ? src[i + 1] : i + 1], c = rep[src ? src[i + 2] : i + 2]; if (a === b || b === c || a === c) continue; const k = [a, b, c].sort((x, y) => x - y).join(); if (seen.has(k)) continue; seen.add(k); out.push(a, b, c); }
+  const o = new THREE.BufferGeometry(); for (const k in g.attributes) o.setAttribute(k, g.attributes[k]); o.setIndex(out); return o;
+}

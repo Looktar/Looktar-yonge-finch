@@ -9,6 +9,8 @@ import { B } from './data_b.js';
 import { HM, BX } from './data_x.js';
 import { nearestRoad } from './street.js';
 import { wallArrays, TILE, WALL_LAYERS } from './pbr.js';
+import { LH } from './data_h.js';
+import { FacadeSet, kitMaterial, layBays, BAYS } from './facade.js';
 
 const dec = s => { const v = s.split(',').map(Number); const p = []; let x = 0, z = 0; for (let i = 0; i < v.length; i += 2) { x += v[i]; z += v[i + 1]; p.push([x / 2, z / 2]); } return p; };
 function rng(seed) { let a = seed >>> 0; return () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
@@ -18,7 +20,7 @@ const centroid = p => { let x = 0, z = 0; for (const q of p) { x += q[0]; z += q
 const pick = (r, a) => a[Math.floor(r() * a.length) % a.length];
 
 // style ids (shared with the facade shader)
-export const ST = { HB: 0, HS: 1, HV: 2, CONDO: 3, GLASS: 4, RIB: 5, NAC: 6, RET: 7, BRK: 8, TRN: 9, INST: 10, MECH: 11, SLAB: 12, RFLAT: 14, RSH: 15, RGL: 16, PAR: 18 };
+export const ST = { HB: 0, HS: 1, HV: 2, CONDO: 3, GLASS: 4, RIB: 5, NAC: 6, RET: 7, BRK: 8, TRN: 9, INST: 10, MECH: 11, SLAB: 12, RFLAT: 14, RSH: 15, RGL: 16, PAR: 18, GLZ: 19, GLM: 20 }; // GLZ / GLM: clear / mirrored glass plane behind the modelled facade kit
 const HOUSE = { de: 1, ho: 1, se: 1, te: 1 };
 
 const PALS = {
@@ -49,7 +51,18 @@ function h21js(x, y) {
   const d = a * (b + 33.33) + b * (c + 33.33) + c * (a + 33.33); a += d; b += d; c += d;
   return f((a + b) * c);
 }
-export function parseBuildings() {
+// measured by the 2023 lidar (tools/build_lidar.py): id -> { H, mh, crown: { h, dir }, mech: [{ h, p }] }
+export function lidarTable() {
+  const T = {};
+  for (const l of LH.split(';')) {
+    const [id, H, mh, cr, me] = l.split(':'), o = { H: +H }; if (mh) o.mh = +mh;
+    if (cr) { const [h, dir] = cr.split(',').map(Number); o.crown = { h, dir }; }
+    o.mech = me ? me.split('/').map(q => { const v = q.split(',').map(Number); return { h: v[0], p: [[v[1], v[2]], [v[3], v[4]], [v[5], v[6]], [v[7], v[8]]] }; }) : [];
+    T[id] = o;
+  }
+  return T;
+}
+export function parseBuildings({ lidar = true } = {}) {
   const list = []; const hm = HM.split(';');
   B.split('\n').forEach((line, i) => {
     const f = line.split('|'); const t = f[1]; const p = dec(f[5]); if (p.length < 3) return;
@@ -58,9 +71,10 @@ export function parseBuildings() {
     list.push({ t, h, lv, mh, m, p: area(p) < 0 ? p.slice().reverse() : p, part: t === 'P' });
   });
   for (const line of BX.split('\n')) { const f = line.split('|'); const p = dec(f[5]); const a = +f[2]; list.push({ t: a > 20 ? 'ap' : 'ye', h: 0, lv: 0, mh: 0, m: [0, a, 0], p: area(p) < 0 ? p.slice().reverse() : p, part: false, src: 'city' }); }
+  list.forEach((b, i) => { b.id = i; }); // stable index: key of the lidar table (data_h.js)
   const parts = list.filter(b => b.part);
   const keep = list.filter(b => b.part || !parts.some(q => { const c = centroid(q.p); return pip(c[0], c[1], b.p); }));
-  const stats = { city: 0, osm: 0, est: 0 };
+  const stats = { city: 0, osm: 0, est: 0, lidar: 0 }; const LT = lidar ? lidarTable() : {};
   for (const b of keep) {
     let H, est;
     if (b.h) est = b.h; else if (b.lv) est = b.lv * 3.1 + (HOUSE[b.t] ? 0.4 : 1.2);
@@ -76,37 +90,64 @@ export function parseBuildings() {
     } else if (est) { H = est; stats.osm++; }
     else { H = { de: 6.2, ho: 6.2, se: 6.2, te: 7, ap: 11, of: 14, re: 5.5, co: 6, ye: 4.5, tr: 6, sc: 8, sh: 6, P: 6 }[b.t] || 6; stats.est++; }
     b.H = Math.max(H, b.mh + 2.5);
+    // the city's average height mixes podium and tower, and OSM levels are often wrong: a measured roof wins
+    const lt = LT[b.id]; if (lt && !b.house) { if (lt.mh !== undefined) b.mh = lt.mh; b.H = Math.max(lt.H, b.mh + 2.5); b.mech = lt.mech; b.crownL = lt.crown; stats.lidar++; }
     b.c = centroid(b.p); b.A = Math.abs(area(b.p));
   }
   keep.stats = stats;
   return keep;
 }
 
-const C = (hex) => new THREE.Color(hex).convertSRGBToLinear();
+const C = (hex) => new THREE.Color(hex); // three converts hex to linear itself; converting again made every building far too dark
 function tagAt(c) { let best = null, bd = 14; for (const t of TAGS) { const d = Math.hypot(t[0] - c[0], t[1] - c[1]); if (d < bd) { bd = d; best = t[2]; } } return best; }
 
-// per-building looks checked against Google Street View (docs/RESEARCH-visuals.md, "逐栋核对"). Matched by footprint
-// centroid within rad metres; every building part of the complex inside the radius takes the same look.
-// st: CONDO precast + window wall | GLASS curtain wall | BRK brick slab | RIB office ribbon windows
-// balc: null | 'stack' | 'wrap'; solid: masonry balcony fronts instead of glass
-export const LOOKS = [];
-function lookAt(c) { let best = null, bd = 1e9; for (const L of LOOKS) { const d = Math.hypot(L.at[0] - c[0], L.at[1] - c[1]); if (d < L.rad && d < bd) { bd = d; best = L; } } return best; }
-function applyLook(b, L, r) {
-  b.res = L.st !== 'RIB'; b.fh = L.fh || (L.st === 'RIB' ? 3.8 : 2.9); b.st = ST[L.st]; b.wall = C(L.wall); b.acc = C(L.glass || '#3a4a55');
-  b.balc = L.balc ? { kind: L.balc, solid: !!L.solid, d: L.d || 1.5, slab: L.slab ? C(L.slab) : null } : null;
-  if (L.bands) b.bands = L.bands; b.look = L.name; void r;
+// per-building looks, checked one by one against street-level imagery (Apple Look Around, D-04; docs/RESEARCH-visuals.md).
+// Matched by footprint centroid within rad metres. kit: bay pattern (tokens in facade.js BAYS), mirrored about the middle
+// of each wall; wall / slab / acc (spandrel panel) / frame colours; glass tint; layer: wall texture; mirror: coated glass.
+// pod: look of the parts of the complex lower than pod.max and of the tower's first storeys up to pod.h.
+const BRICK_POD = { max: 13, h: 9.6, kit: 'KKPB', wall: '#7a5647', slab: '#cfc3ae', acc: '#7fa09a', frame: '#d9dad6', glass: '#5f7f7c', layer: 'brick', fh: 3.2 };
+export const LOOKS = [
+  { name: 'Olive / 9 Finch Ave E', at: [[77, 106], [126, 87], [81, 154], [84, 154], [148, 133], [64, 107], [101, 94], [78, 162]], rad: 22, kit: 'PGPWGB', wall: '#bfae95', slab: '#d3c7b3', acc: '#8db3a8', frame: '#dcdedb', glass: '#6a938d', layer: 'precast', pod: BRICK_POD },
+  { name: 'North American Centre', at: [[-59, 50], [-81, -52], [-78, -59], [-44, 65], [-48, 56], [-73, -64], [-68, -71]], rad: 14, kit: 'R', wall: '#d9c1b1', slab: '#cdb5a5', acc: '#9d8577', frame: '#4a3c34', glass: '#a98c82', layer: 'granite', mirror: true, fh: 3.95 },
+  { name: '1 Pemberton Ave', at: [[102, -14]], rad: 16, kit: 'PGSGW', wall: '#b09d86', slab: '#d0c5b1', acc: '#6fa3ad', frame: '#cfd3d2', glass: '#5b8c97', layer: 'precast' },
+  { name: '3 Pemberton Ave', at: [[133, 13]], rad: 16, kit: 'PWSGWS', wall: '#cdbb9b', slab: '#ded3bd', acc: '#7fa596', frame: '#c9cec9', glass: '#6d9488', layer: 'precast' },
+  { name: '9 Pemberton Ave', at: [[184, -1]], rad: 18, kit: 'PGBW', wall: '#c9b79d', slab: '#d9cdb8', acc: '#7fa59d', frame: '#c4cbc8', glass: '#648a86', layer: 'precast' },
+  { name: '37 Pemberton Ave', at: [[212, -41]], rad: 22, kit: 'WGSW', wall: '#d6c9ae', slab: '#e0d7c3', acc: '#86a99c', frame: '#cfd3cd', glass: '#6a9088', layer: 'precast' },
+  { name: '18 Pemberton Ave', at: [[164, -88], [171, -120], [172, -151]], rad: 20, kit: 'PWGB', wall: '#cfc0a4', slab: '#ddd2bc', acc: '#7ea68f', frame: '#c5ccc6', glass: '#5f8f7c', layer: 'precast' },
+  { name: '7 Bishop Ave', at: [[80, -127], [88, -126], [122, -132], [104, -128]], rad: 20, kit: 'GPGQ', wall: '#d3d5d4', slab: '#dfe0dd', acc: '#5f7488', frame: '#2c3236', glass: '#5a7288', layer: 'stucco' },
+  { name: '35 Finch Ave E', at: [[216, 69]], rad: 18, kit: 'PGWG', wall: '#c9c6bc', slab: '#d8d5cb', acc: '#4b5a66', frame: '#3a4147', glass: '#5b7080', layer: 'precast' },
+  { name: '5490-5518 Yonge St', at: [[-22, 237], [-13, 287]], rad: 14, kit: 'H', wall: '#dcdfdd', slab: '#d5dbda', acc: '#7f9c9c', frame: '#5d6b6e', glass: '#5b7a80', layer: 'stucco' },
+  { name: '5490-5518 Yonge St podium', at: [[-16, 264]], rad: 12, kit: 'Q', wall: '#ecebe6', slab: '#ecebe6', acc: '#8aa7a5', frame: '#5d6b6e', glass: '#6d8f90', layer: 'stucco', fh: 3.6 },
+  { name: '7 Lorraine Dr', at: [[-132, 194], [-116, 176]], rad: 26, kit: 'WWPWG', wall: '#cdbba9', slab: '#dbcfbf', acc: '#6fa08c', frame: '#b9c7bf', glass: '#4f8f7b', layer: 'precast' },
+  { name: 'Symphony Square', at: [[-102, 277]], rad: 24, kit: 'GGPWB', wall: '#bfae98', slab: '#cfc3b0', acc: '#7fb0a8', frame: '#cbd2ce', glass: '#5f9a94', layer: 'precast' },
+  { name: '503-509 Beecroft Rd', at: [[-180, 210], [-193, 195], [-203, 189], [-195, 204], [-164, 260], [-165, 275], [-169, 283], [-175, 271]], rad: 16, kit: 'PGBWG', wall: '#c4b8a8', slab: '#cfc5b7', acc: '#6fae9f', frame: '#c2ccc7', glass: '#4f9a88', layer: 'precast' },
+  { name: 'Meridian, 15-25 Greenview Ave', at: [[-214, 90], [-217, 3]], rad: 30, kit: 'CCPB', wall: '#aeb1ab', slab: '#bcc0bb', acc: '#7d9f9f', frame: '#8f9a9a', glass: '#557f82', layer: 'precast', pod: { max: 16, h: 9, kit: 'Q', wall: '#bdbab0', slab: '#c9c6bc', acc: '#8a9a98', frame: '#3f474a', glass: '#5b7476', layer: 'stucco', fh: 4.2 } },
+  { name: 'Mona Lisa, 18 Holmes Ave', at: [[179, 233], [150, 225]], rad: 24, kit: 'CCB', wall: '#d3c8b2', slab: '#dfe4e6', acc: '#8fb2c6', frame: '#d7dde0', glass: '#6f9dbd', layer: 'precast', pod: { max: 16, h: 9.6, kit: 'WPG', wall: '#d6cab2', slab: '#e2d9c6', acc: '#7fa3b5', frame: '#e1e3e0', glass: '#6a94ad', layer: 'precast', fh: 3.2 } },
+  { name: '15 Holmes Ave', at: [[125, 310], [121, 296], [151, 312]], rad: 20, kit: 'H', wall: '#eceeee', slab: '#eceeee', acc: '#33495c', frame: '#2b3844', glass: '#3e5f7d', layer: 'stucco' },
+  { name: 'Olive Residences', at: [[199, 124], [203, 129]], rad: 16, kit: 'HC', wall: '#e6e8e8', slab: '#e6e8e8', acc: '#5a6b78', frame: '#3a444c', glass: '#5a7488', layer: 'stucco' },
+  { name: 'Dynasty Tower', at: [[3, 364], [1, 374]], rad: 24, kit: 'WGWP', wall: '#d2bf97', slab: '#d9caa8', acc: '#4c565c', frame: '#2f3539', glass: '#5b6f78', layer: 'precast' },
+  { name: 'Bell exchange, 31 Finch Ave E', at: [[177, 82]], rad: 14, kit: 'PPPKPP', wall: '#8a6450', slab: '#5a4338', acc: '#4a3a34', frame: '#3b2f2b', glass: '#4b5a60', layer: 'brick', fh: 4.4 },
+];
+function lookAt(c) { let best = null, bd = 1e9; for (const L of LOOKS) for (const a of L.at) { const d = Math.hypot(a[0] - c[0], a[1] - c[1]); if (d < L.rad && d < bd) { bd = d; best = L; } } return best; }
+// colours of a look resolved once: { kit, wall, slab, acc, frame, layer, glass, fh }
+function resolveLook(L) { return L._r || (L._r = { name: L.name, kit: L.kit, wall: C(L.wall), slab: C(L.slab), acc: C(L.acc), frame: C(L.frame), glass: C(L.glass), layer: WALL_LAYERS.indexOf(L.layer), fh: L.fh || 2.85, mirror: !!L.mirror, cornice: L.cornice !== false }); }
+function applyLook(b, L) {
+  const low = L.pod && b.H <= L.pod.max, k = low ? L.pod : L;
+  b.res = !L.mirror; b.fh = k.fh || 2.85; b.wall = C(k.wall); b.acc = C(k.glass); b.balc = null; b.look = L.name;
+  b.kit = resolveLook(k); if (L.pod && !low) b.podKit = { ...resolveLook(L.pod), h: L.pod.h };
+  if (!L.mirror) b.st = ST.CONDO; // painted fallback, only seen where no module stands
 }
 function assignStyle(b, r) {
   const [cx, cz] = b.c; const tag = tagAt(b.c);
-  { const L = lookAt(b.c); if (L && !b.house && b.H > 12) { b.roofKind = 'flat'; applyLook(b, L, r); return; } }
+  const L = !b.house && b.H > 5.5 ? lookAt(b.c) : null; if (L && !L.mirror) { b.roofKind = 'flat'; applyLook(b, L); return; }
   b.fh = 3.0; b.acc = C(PALS.glass.clear); b.balc = null; b.roofKind = 'flat';
   const nac = cx > -118 && cx < -22 && cz > -98 && cz < 88;
   if (nac && b.H > 40) { // North American Centre: rose granite bands + bronze reflective glass, sloped glass crowns
-    b.st = ST.NAC; b.wall = C('#cbbfb6'); b.acc = C('#7d6a58'); b.fh = 3.9; b.res = false; b.noSigns = true; // pale warm-grey granite (Street View), bronze-grey glass
-    if (b.part && Math.abs(b.h - 84) < 1) b.crown = { h: 14, dir: cz < 0 ? 35 : 125 };
+    b.st = ST.NAC; b.wall = C('#cbbfb6'); b.acc = C('#7d6a58'); b.fh = 3.9; b.res = false; b.noSigns = true; if (L) applyLook(b, L); // pale warm-grey granite (Street View), bronze-grey glass
+    if (b.crownL) b.crown = b.crownL; else if (b.part && Math.abs(b.h - 84) < 1) b.crown = { h: 14, dir: cz < 0 ? 35 : 125 };
     return;
   }
-  if (nac && (b.t === 'co' || b.part)) { b.st = ST.NAC; b.wall = C('#c8bcb3'); b.acc = C('#7d6a58'); b.fh = 4.4; b.noSigns = true; if (b.part && b.H < 10) b.crown = { h: 3.5, dir: 35 }; return; }
+  if (nac && (b.t === 'co' || b.part)) { b.st = ST.NAC; b.wall = C('#d3bcad'); b.acc = C('#7d6a58'); b.fh = 4.4; b.noSigns = true; if (b.part && b.H < 10) b.crown = { h: 3.5, dir: 35 }; return; }
   const near = (x, z, d) => Math.hypot(cx - x, cz - z) < d;
   if (b.t === 'tr' || (b.t === 'ye' && (near(-21, -159, 12) || near(20, -157, 12)))) {
     b.st = ST.TRN; b.fh = 4; b.wall = C(near(-21, -159, 12) || near(20, -157, 12) ? '#d6d6d0' : '#9c998f'); b.acc = C('#34434b'); return;
@@ -136,7 +177,7 @@ function assignStyle(b, r) {
     b.st = ST.BRK; b.fh = 2.85; b.wall = C(pick(r, r() < 0.5 ? PALS.brick : PALS.buff)); b.acc = C('#1a2026');
     if (b.H > 12) b.balc = { kind: 'stack', solid: true, d: 1.3 }; return;
   }
-  b.fh = 2.9;
+  b.fh = b.lv > 6 ? Math.min(3.2, Math.max(2.6, (b.H - b.mh - 1.5) / b.lv)) : 2.9;
   const choose = () => { const k = r(); return k < 0.32 ? 'white' : k < 0.5 ? 'beige' : k < 0.7 ? 'teal' : k < 0.84 ? 'dark' : 'buff'; };
   const kind = tag === 'white' || tag === 'grey' || tag === 'beige' || tag === 'brown' || tag === 'olive' ? tag : choose();
   if (kind === 'brown' || kind === 'buff') { // 1970s-80s brick slab with stacked concrete balconies
@@ -328,6 +369,10 @@ export function facadeMaterial() {
           g = F / vec2(1.6, 1.9); dg = dF / vec2(1.6, 1.9); cell = floor(g);
           win = pulse(g.x, 0.05, 0.95, dg.x) * pulse(g.y, 0.06, 0.94, dg.y); alb = base * 0.6; litF = 0.0;
         } else if (st == 18) { alb = base * 0.92; rgh = 0.7; }
+        else if (st == 19 || st == 20) { /* glass plane behind the modelled facade: one room per bay and storey */
+          bw = 3.0; g = F / vec2(bw, fh); dg = dF / vec2(bw, fh); cell = floor(g); win = 1.0; alb = tint;
+          litF = st == 20 ? 0.12 : 0.2; if (st == 20) lc = vec3(0.95, 0.93, 0.85);
+        }
         /* photo-scanned wall material at real scale (detail only: divided by its mean so the building keeps its colour) */
         int layer = (st == 0 || st == 8 || st == 10) ? ${L('brick')} : (st == 1 || st == 7) ? ${L('stucco')} : st == 6 ? ${L('granite')} : (st == 3 || st == 5 || st == 11 || st == 12 || st == 18) ? ${L('precast')} : -1;
         gWall = 0.0; gWNts = vec3(0.0, 0.0, 1.0);
@@ -365,7 +410,7 @@ export function facadeMaterial() {
         float lit = step(1.0 - litF, hs);
         if (!shop) lc = mix(lc, vec3(0.82, 0.88, 1.0), step(0.78, hs2)); /* some rooms lit by cool LED / TV light */
         float detail = shop ? smoothstep(0.35, 1.0, max(dF.x, dF.y) / 2.0) : smoothstep(0.35, 1.0, max(dg.x, dg.y));
-        float tinted = (st == 4 || st == 6 || st == 5 || st == 16) ? 1.0 : 0.0;
+        float tinted = (st == 4 || st == 6 || st == 5 || st == 16 || st == 20) ? 1.0 : st == 19 ? 0.45 : 0.0; bool mir = st == 6 || st == 20;
         vec3 room = vec3(0.0); float rev = 0.0;
         if (win > 0.001 && abs(vWN.y) < 0.5 && detail < 0.999) {
           vec3 Nw = normalize(vWN); vec3 Tw = vec3(-Nw.z, 0.0, Nw.x);
@@ -409,13 +454,14 @@ export function facadeMaterial() {
         room = mix(room, lc * litF * 0.45, detail);
         win *= 1.0 - rev; alb *= 1.0 - 0.45 * rev; /* reveal in shadow */
         vec3 trans = mix(vec3(0.92), tint * 3.0 + 0.04, tinted * 0.85);
-        alb = mix(alb, tint * mix(0.12, 1.25, tinted * (st == 6 ? 1.0 : 0.6)), win); /* reflective coatings: the metal colour tints the reflection */
+        alb = mix(alb, tint * mix(0.12, 1.25, tinted * (mir ? 1.0 : 0.6)), win); /* reflective coatings: the metal colour tints the reflection */
         rgh = mix(rgh, 0.03 + 0.04 * hs2 * (1.0 - detail), win);
-        mtl = mix(mtl, tinted * (st == 6 ? 0.85 : 0.55), win);
-        em = win * room * trans * (shop ? 0.42 : st == 5 || st == 6 ? 0.22 : 0.85);
+        mtl = mix(mtl, tinted * (mir ? 0.85 : 0.55), win);
+        em = win * room * trans * (shop ? 0.42 : st == 5 || mir ? 0.22 : 0.7);
         gGlass = win; gMtl = mtl; gRgh = rgh; gEm = em; gCell = cell + seed; gDet = detail;
         diffuseColor.rgb = alb;
       }`)
+      .replace('#include <opaque_fragment>', 'outgoingLight *= min(1.0, 1.9 / max(max(outgoingLight.r, max(outgoingLight.g, outgoingLight.b)), 1e-4)); /* a sun glint on glass sparkles, it does not white out the street */\n#include <opaque_fragment>')
       .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = gRgh;')
       .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nmetalnessFactor = gMtl;')
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
@@ -428,11 +474,12 @@ export function facadeMaterial() {
 }
 
 // ---------- build ----------
+const KIT_R = 330; // metres from the intersection within which the listed buildings get modelled facades
 export function buildCity(roads, col) {
   const list = parseBuildings();
   const r = rng(99);
   for (const b of list) assignStyle(b, r);
-  const gb = new GB();
+  const hedges = [], gb = new GB(), kitMat = kitMaterial(wallArrays()), fac = new FacadeSet(kitMat);
   const white = new THREE.Color(1, 1, 1);
   const balcSlab = [], balcRail = [], awnings = [], signs = [], shopFronts = [];
   const fronts = ['pri', 'sec', 'ter'];
@@ -470,12 +517,41 @@ export function buildCity(roads, col) {
     // North American Centre towers stand on a two-storey colonnade: the ground floors are set back behind
     // square granite piers carrying the tower (Street View, Yonge St at Finch)
     const pod = b.st === ST.NAC && y0 < 1 && H > 40 ? { h: 7.8, d: 2.6 } : null;
+    // modelled facade: whole storeys of bays from yb up to the roof line (b.kit, facade.js); returns the height reached
+    const useKit = b.kit && Math.hypot(b.c[0] + 3, b.c[1] - 92) < KIT_R; if (useKit) fac.begin(b);
+    let cellU = Math.floor(seed) * 3;
+    const kitWall = (e, y00, top) => {
+      let y = y00; const zones = [];
+      if (e.front && y < 1) y = 4.5; // street-facing ground floor stays a shop front
+      if (y > y00) gb.face([[e.a[0], y00, e.a[1], e.u0, y00], [e.q[0], y00, e.q[1], e.u0 + e.L, y00], [e.q[0], y, e.q[1], e.u0 + e.L, y], [e.a[0], y, e.a[1], e.u0, y]], [e.nx, 0, e.nz], [seed, b.st, 1, b.fh], b.wall, b.acc);
+      if (b.podKit && y < b.podKit.h) { zones.push([y, Math.min(top, b.podKit.h), b.podKit]); y = Math.min(top, b.podKit.h); }
+      if (y < top - 2) zones.push([y, top, b.kit]);
+      for (const [ya, yz, k] of zones) {
+        const nF = Math.max(1, Math.round((yz - ya) / k.fh)), fh = (yz - ya) / nF; if (fh < 1.8) continue;
+        const bays = layBays(k.kit, e.L), inf = [seed, k.mirror ? ST.GLM : ST.GLZ, 0, fh], nn = [e.nx, 0, e.nz];
+        for (const { t, s0, s1 } of bays) {
+          const name = BAYS[t][0], ax = e.a[0] + e.tx * s0, az = e.a[1] + e.tz * s0, qx = e.a[0] + e.tx * s1, qz = e.a[1] + e.tz * s1, mx = (ax + qx) / 2, mz = (az + qz) / 2, u = cellU * 3; cellU++;
+          gb.face([[ax, ya, az, u, 0], [qx, ya, qz, u + 3, 0], [qx, yz, qz, u + 3, yz - ya], [ax, yz, az, u, yz - ya]], nn, inf, k.wall, k.glass);
+          for (let f = 0; f < nF; f++) {
+            const yf = ya + f * fh; let nm = name;
+            if ((t === 'B' || t === 'S') && (yf < 3.5 || (f === 0 && ya < 6))) nm = 'glass'; // no balcony at pavement level
+            fac.add(nm, mx, yf, mz, e.nx, e.nz, s1 - s0, fh, k);
+            if (nm === 'balc') balcRail.push([mx + e.nx * 1.475, yf + 0.57, mz + e.nz * 1.475, Math.atan2(e.tx, e.tz), s1 - s0 - 0.06, 0.92, 0.014]);
+            else if (nm === 'band') balcRail.push([mx + e.nx * 1.27, yf + 0.7, mz + e.nz * 1.27, Math.atan2(e.tx, e.tz), s1 - s0, 0.54, 0.014]);
+          }
+        }
+        // coping at the top of the podium and of the tower
+        if (k.kit !== 'R' && k.kit !== 'Q' && !b.crown) for (let s = 0, n = Math.max(1, Math.round(e.L / 3)); s < n; s++) { const c = (s + 0.5) * e.L / n; fac.add('cornice', e.a[0] + e.tx * c, yz - 0.12, e.a[1] + e.tz * c, e.nx, e.nz, e.L / n, 0.88, k); }
+      }
+      return zones.length ? zones[zones.length - 1][1] : y00;
+    };
     // walls
     for (const e of edges) {
       if (!e) continue;
       const nn = [e.nx, 0, e.nz]; const ta = wallTop(e.a[0], e.a[1]), tq = wallTop(e.q[0], e.q[1]);
       const inf = [seed, b.st, e.front ? 1 : 0, b.fh];
-      const yb = pod ? pod.h : y0;
+      let yb = pod ? pod.h : y0;
+      if (useKit) { yb = kitWall(e, yb, Math.min(ta, tq)); if (yb >= Math.max(ta, tq) - 0.05) continue; if (yb > 5) { gb.face([[e.a[0], yb, e.a[1], e.u0, yb], [e.q[0], yb, e.q[1], e.u0 + e.L, yb], [e.q[0], tq, e.q[1], e.u0 + e.L, tq], [e.a[0], ta, e.a[1], e.u0, ta]], nn, b.crown ? inf : [seed, ST.PAR, 0, 1], b.wall, b.acc); continue; } }
       gb.face([[e.a[0], yb, e.a[1], e.u0, yb], [e.q[0], yb, e.q[1], e.u0 + e.L, yb], [e.q[0], tq, e.q[1], e.u0 + e.L, tq], [e.a[0], ta, e.a[1], e.u0, ta]], nn, inf, b.wall, b.acc);
     }
     if (pod) {
@@ -530,13 +606,16 @@ export function buildCity(roads, col) {
         }
       }
       // rooftop mechanical penthouse on towers
-      if (H > 22 && b.A > 160) penthouse(gb, b, seed, r);
+      if (b.mech && b.mech.length) plant(gb, b, seed); else if (H > 22 && b.A > 160 && !b.mech) penthouse(gb, b, seed, r);
     }
+    // clipped hedge along the foot of the residential blocks, with gaps
+    if (useKit && b.mh < 1 && b.res && b.st !== ST.HOUSE) for (const e of edges) if (e && !e.front && e.L > 7) for (let s = 1.5, k = 0; s < e.L - 2.5; s += 2, k++) if (k % 7 !== 5) hedges.push([e.a[0] + e.tx * (s + 1) + e.nx * 1.7, e.a[1] + e.tz * (s + 1) + e.nz * 1.7, Math.atan2(e.nx, e.nz), 2]);
+    if (useKit) kitCorners(gb, b, edges, seed, pod ? pod.h : y0, wallTop);
     if (b.mh < 1) col.addPoly(p);
 
     // floor-slab edges standing proud of the wall on apartment towers without wrap-around balconies: the
     // horizontal concrete lines that give Toronto condo and 1970s slab towers their depth
-    if ((b.st === ST.CONDO || b.st === ST.BRK) && H - y0 > 18 && !(b.balc && b.balc.kind === 'wrap') && Math.hypot(b.c[0] - 0, b.c[1] - 60) < 420) {
+    if (!useKit && (b.st === ST.CONDO || b.st === ST.BRK) && H - y0 > 18 && !(b.balc && b.balc.kind === 'wrap') && Math.hypot(b.c[0] - 0, b.c[1] - 60) < 420) {
       const fh = b.fh, nF = Math.floor((H - y0 - 1.5) / fh), d = 0.13, t = 0.28;
       const sc = b.wall.clone().multiplyScalar(b.st === ST.BRK ? 1.25 : 1.08); const pinf = [seed, ST.PAR, 0, 1];
       for (const e of edges) {
@@ -552,7 +631,7 @@ export function buildCity(roads, col) {
     }
     // precast condo piers: the shader paints a solid pier every `per` bays (same hash as h21(vec2(seed, 1)) in the
     // facade shader); stand a real 28 cm concrete pier there, full height, so the facade has relief and casts shadow
-    if (b.st === ST.CONDO && H - y0 > 18 && Math.hypot(b.c[0] - 0, b.c[1] - 60) < 400) {
+    if (!useKit && b.st === ST.CONDO && H - y0 > 18 && Math.hypot(b.c[0] - 0, b.c[1] - 60) < 400) {
       const per = 4 + Math.floor(h21js(seed, 1) * 3), bw = 1.5, d = 0.28; const pc = b.wall.clone().multiplyScalar(1.04); const pinf = [seed, ST.PAR, 0, 1];
       const ybot = Math.max(y0, 4.5);
       for (const e of edges) {
@@ -649,6 +728,7 @@ export function buildCity(roads, col) {
     balcRail.forEach((s, i) => { e4.set(0, s[3], 0); q4.setFromEuler(e4); m4.compose(v4.set(s[0], s[1], s[2]), q4, s4.set(s[6], s[5], s[4])); im.setMatrixAt(i, m4); });
     im.frustumCulled = false; im.renderOrder = 4; grp.add(im);
   }
+  grp.add(fac.build()); fac.update(0, 100);
   grp.add(buildStorefronts(shopFronts, signs, awnings, (x, z) => Math.hypot(x, z - 60) < 330));
   // signs: textured, backlit quads
   if (signs.length) {
@@ -683,7 +763,44 @@ export function buildCity(roads, col) {
     if (colsG.length) { const cm = new THREE.Mesh(mergeGeometries(colsG), new THREE.MeshStandardMaterial({ color: 0x5f6568, roughness: 0.45, metalness: 0.6 })); cm.castShadow = cm.receiveShadow = true; grp.add(cm); list.columns = colsG.length / 2; }
   }
   const verts = geo.attributes.position.count;
-  return { grp, mesh, mat, list, stats: list.stats, detail: { verts, balconies: balcSlab.length + balcRail.length, signs: signs.length, awnings: awnings.length } };
+  return { grp, mesh, mat, list, hedges, facade: fac, stats: list.stats, detail: { verts, balconies: balcSlab.length + balcRail.length, signs: signs.length, awnings: awnings.length } };
+}
+
+// corner posts where two modelled walls meet, and the missing corner of slab bands that wrap around
+function kitCorners(gb, b, edges, seed, y0, wallTop) {
+  const n = edges.length, white = new THREE.Color(1, 1, 1), k = b.kit, wrap = /^H/.test(k.kit), hw = /P|W|K|Q|R/.test(k.kit) ? 0.3 : 0.16;
+  for (let i = 0; i < n; i++) {
+    const A = edges[(i - 1 + n) % n], B = edges[i]; if (!A || !B) continue;
+    const cr = A.tx * B.tz - A.tz * B.tx, dt = A.nx * B.nx + A.nz * B.nz; if (Math.abs(cr) < 0.2) continue; // nearly straight
+    const [x, z] = B.a, top = wallTop(x, z), convex = (A.nx * B.tx + A.nz * B.tz) < 0;
+    if (convex) {
+      const o = 0.24, c0 = [x + A.nx * o, z + A.nz * o], c2 = [x + B.nx * o, z + B.nz * o], kk = o / Math.max(0.3, 1 + dt), c1 = [x + (A.nx + B.nx) * kk, z + (A.nz + B.nz) * kk];
+      const pts = [[c0[0] - A.tx * hw, c0[1] - A.tz * hw], c1, [c2[0] + B.tx * hw, c2[1] + B.tz * hw]], inf = [seed, ST.PAR, 0, 1];
+      for (const [p, q, e] of [[pts[0], pts[1], A], [pts[1], pts[2], B]]) { const w = Math.hypot(q[0] - p[0], q[1] - p[1]); gb.face([[p[0], y0, p[1], 0, y0], [q[0], y0, q[1], w, y0], [q[0], top, q[1], w, top], [p[0], top, p[1], 0, top]], [e.nx, 0, e.nz], inf, k.wall, white); }
+    }
+    if (wrap && convex) {
+      const nF = Math.max(1, Math.round((top - (y0 < 1 ? (A.front || B.front ? 4.5 : y0) : y0)) / k.fh)), ys = y0 < 1 && (A.front || B.front) ? 4.5 : y0, fh = (top - ys) / nF, d = 1.35, kk = d / Math.max(0.3, 1 + dt), inf = [seed, ST.PAR, 0, 1];
+      const a = [x + A.nx * d, z + A.nz * d], m = [x + (A.nx + B.nx) * kk, z + (A.nz + B.nz) * kk], c = [x + B.nx * d, z + B.nz * d];
+      for (let f = 0; f < nF; f++) {
+        const y1 = ys + f * fh - 0.3 * fh / 2.9, y2 = ys + f * fh + 0.42 * fh / 2.9;
+        gb.face([[x, y2, z, 0, 0], [a[0], y2, a[1], 0, 0], [m[0], y2, m[1], 0, 0], [c[0], y2, c[1], 0, 0]], [0, 1, 0], inf, k.slab, white); gb.face([[x, y1, z, 0, 0], [a[0], y1, a[1], 0, 0], [m[0], y1, m[1], 0, 0], [c[0], y1, c[1], 0, 0]], [0, -1, 0], inf, k.slab, white);
+        for (const [p, q, e] of [[a, m, A], [m, c, B]]) gb.face([[p[0], y1, p[1], 0, 0], [q[0], y1, q[1], 1, 0], [q[0], y2, q[1], 1, 0.7], [p[0], y2, p[1], 0, 0.7]], [e.nx, 0, e.nz], inf, k.slab, white);
+      }
+    }
+  }
+}
+
+// rooftop plant rooms where the lidar saw them
+function plant(gb, b, seed) {
+  const white = new THREE.Color(1, 1, 1), c = b.kit ? b.kit.wall.clone().multiplyScalar(0.82) : C('#a5a39d');
+  for (const m of b.mech) {
+    const y0 = b.H, y1 = b.H + m.h, cx = (m.p[0][0] + m.p[2][0]) / 2, cz = (m.p[0][1] + m.p[2][1]) / 2, inf = [seed, ST.MECH, 0, m.h]; let u = 0;
+    for (let i = 0; i < 4; i++) {
+      const a = m.p[i], q = m.p[(i + 1) % 4], L = Math.hypot(q[0] - a[0], q[1] - a[1]) || 1; let nx = (q[1] - a[1]) / L, nz = -(q[0] - a[0]) / L; if (((a[0] + q[0]) / 2 - cx) * nx + ((a[1] + q[1]) / 2 - cz) * nz < 0) { nx = -nx; nz = -nz; }
+      gb.face([[a[0], y0, a[1], u, 0], [q[0], y0, q[1], u + L, 0], [q[0], y1, q[1], u + L, m.h], [a[0], y1, a[1], u, m.h]], [nx, 0, nz], inf, c, white); u += L;
+    }
+    gb.face(m.p.map(q => [q[0], y1, q[1], q[0], q[1]]), [0, 1, 0], [seed, ST.RFLAT, 0, 1], C('#a3a19b'), white);
+  }
 }
 
 function penthouse(gb, b, seed, r) {
