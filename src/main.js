@@ -507,7 +507,7 @@ function reloadPose(RA, ud, t) {
 function update(dt) {
   if (S.hitStop > 0) { S.hitStop -= dt; dt *= 0.15; } // a few frames of hit-stop on kills
   S.time += dt;
-  S.lodT = (S.lodT || 0) - dt; if (S.lodT <= 0 && W.updateCarLOD) { S.lodT = 0.5; W.updateCarLOD(player.x, player.z); } /* near cars get the detailed wheels */
+  S.lodT = (S.lodT || 0) - dt; if (S.lodT <= 0 && W.updateLOD) { S.lodT = 0.5; W.updateLOD(player.x, player.z, TOUCH ? 65 : 130); } /* cars and facades near the player get their detailed meshes */
   // --- player movement ---
   const sprint = (keys.ShiftLeft || keys.ShiftRight || (TC && TC.move.sprint)) && S.stamina > 0.05;
   let mx = 0, mz = 0; if (keys.KeyW || keys.ArrowUp) mz -= 1; if (keys.KeyS || keys.ArrowDown) mz += 1; if (keys.KeyA) mx -= 1; if (keys.KeyD) mx += 1;

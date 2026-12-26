@@ -1,0 +1,109 @@
+// Real facade relief for the buildings around the intersection: every bay of every storey is an instance of a module
+// modelled in Blender (tools/blender_facade.py -> data_kit.js). The building shader draws only the glass plane with
+// the rooms behind it; walls, slab edges, mullions, sills and balconies are geometry in front of it.
+// Two levels of detail per building (bevelled `hi` near the player, big planes `lo` further away).
+import * as THREE from 'three';
+import { KIT } from './data_kit.js';
+import { WALL_LAYERS, TILE } from './pbr.js';
+
+const b64 = s => { const t = atob(s), a = new Uint8Array(t.length); for (let i = 0; i < t.length; i++) a[i] = t.charCodeAt(i); return a.buffer; };
+const cache = {};
+// decoded geometry of one module: position (m), normal, aPart = (part id, ambient occlusion)
+export function moduleGeometry(name, lod) {
+  const key = name + lod; if (cache[key]) return cache[key];
+  const m = KIT[name][lod], dv = new DataView(b64(m.v)), n = m.n, P = new Float32Array(n * 3), N = new Float32Array(n * 3), A = new Float32Array(n * 2);
+  for (let i = 0; i < n; i++) {
+    const o = i * 12; for (let k = 0; k < 3; k++) { P[i * 3 + k] = dv.getInt16(o + k * 2, true) / 1000; N[i * 3 + k] = dv.getInt8(o + 6 + k) / 127; }
+    A[i * 2] = dv.getUint8(o + 9); A[i * 2 + 1] = dv.getUint8(o + 10) / 255;
+  }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(P, 3)); g.setAttribute('normal', new THREE.BufferAttribute(N, 3)); g.setAttribute('aPart', new THREE.BufferAttribute(A, 2));
+  g.setIndex(new THREE.BufferAttribute(new Uint16Array(b64(m.i)), 1)); return (cache[key] = g);
+}
+
+// bay tokens of a look's pattern: module and nominal width (m)
+export const BAYS = { W: ['punch', 2.9], P: ['pier', 1.15], G: ['glass', 2.7], B: ['balc', 3.6], S: ['balcS', 3.8], R: ['ribbon', 3.0], C: ['curtain', 3.0], H: ['band', 3.4], Q: ['grid', 3.4], K: ['brick', 2.8] };
+
+// lays the pattern along a wall of length L, symmetric about its middle, stretched to fit: [{ t, s0, s1 }]
+export function layBays(pat, L) {
+  const w = t => BAYS[t][1];
+  if (L < 1.5) return [{ t: 'P', s0: 0, s1: L }];
+  if (L < 3.2) { const t = [...pat].find(c => c !== 'P' && c !== 'B' && c !== 'S') || 'P'; return [{ t, s0: 0, s1: L }]; }
+  const half = []; let sum = 0, i = 0;
+  while (sum < L / 2 - 0.2 && i < 400) { const t = pat[i % pat.length]; half.push(t); sum += w(t); i++; }
+  // odd layout (one bay on the axis) when that needs less stretching
+  const even = [...half, ...half.slice().reverse()], odd = [...half, ...half.slice(0, -1).reverse()], len = a => a.reduce((s, t) => s + w(t), 0);
+  const pickA = Math.abs(Math.log(len(even) / L)) < Math.abs(Math.log(len(odd) / L)) ? even : odd, k = L / len(pickA);
+  let s = 0; return pickA.map(t => { const s0 = s; s += w(t) * k; return { t, s0, s1: s }; });
+}
+
+export function kitMaterial(WA) {
+  const m = new THREE.MeshStandardMaterial({ roughness: 0.82, metalness: 0 });
+  const U = { uKC: { value: WA.col }, uKM: { value: WA.mean } }; WA.ready.then(a => { U.uKC.value = a.col; });
+  m.onBeforeCompile = sh => {
+    Object.assign(sh.uniforms, U);
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', `#include <common>
+      attribute vec2 aPart; attribute vec3 iFrame; attribute vec3 iAcc; attribute vec3 iSlab; attribute vec2 iTex;
+      varying vec3 vKCol; varying vec4 vKP; varying vec3 vKW;`)
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+      { float p = aPart.x; vKCol = p < 0.5 ? instanceColor : p < 1.5 ? iFrame : p < 2.5 ? iAcc : iSlab;
+        vec4 kw = modelMatrix * instanceMatrix * vec4(position, 1.0); vKW = kw.xyz;
+        vec3 tx = normalize(vec3(instanceMatrix[0].x, 0.0, instanceMatrix[0].z)); vKP = vec4(p, aPart.y, dot(kw.xyz, tx), iTex.x); }`)
+      .replace('#include <color_vertex>', ''); /* the instance colour is applied by part, not to everything */
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
+      varying vec3 vKCol; varying vec4 vKP; varying vec3 vKW; uniform highp sampler2DArray uKC; uniform vec3 uKM[${WALL_LAYERS.length}];
+      float kh(vec2 p){ vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
+      float kn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(kh(i), kh(i + vec2(1, 0)), f.x), mix(kh(i + vec2(0, 1)), kh(i + vec2(1, 1)), f.x), f.y); }`)
+      .replace('#include <color_fragment>', `
+      { float part = floor(vKP.x + 0.5); vec3 c = vKCol; int layer = int(vKP.w + 0.5);
+        bool solid = part < 0.5 || part > 2.5;
+        if (solid) {
+          if (part > 2.5) layer = ${WALL_LAYERS.indexOf('precast')};
+          float tl = layer == 0 ? ${TILE.brick.toFixed(2)} : layer == 1 ? ${TILE.stucco.toFixed(2)} : layer == 2 ? ${TILE.precast.toFixed(2)} : ${TILE.granite.toFixed(2)};
+          vec3 tc = pow(texture(uKC, vec3(vKP.z / tl, -vKW.y / tl, float(layer))).rgb, vec3(2.2)) / max(uKM[layer], vec3(0.02));
+          c *= mix(vec3(1.0), tc, layer == 0 ? 0.9 : 0.6);
+          /* rain streaks below ledges and broad soiling, so no two bays match */
+          float st = kn(vec2(vKP.z * 2.3, vKW.y * 0.09)), br = kn(vec2(vKP.z * 0.11, vKW.y * 0.13) + 4.0);
+          c *= 1.0 - 0.2 * smoothstep(0.52, 0.9, st) - 0.1 * br;
+        }
+        c *= mix(0.35, 1.0, vKP.y); /* baked occlusion also darkens direct light in the deepest corners */
+        diffuseColor.rgb = c; }`)
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = vKP.x > 1.5 && vKP.x < 2.5 ? 0.16 : vKP.x > 0.5 && vKP.x < 1.5 ? 0.42 : 0.84;')
+      .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nmetalnessFactor = vKP.x > 0.5 && vKP.x < 1.5 ? 0.35 : vKP.x > 1.5 && vKP.x < 2.5 ? 0.25 : 0.0;')
+      .replace('#include <aomap_fragment>', '#include <aomap_fragment>\nreflectedLight.indirectDiffuse *= mix(0.3, 1.0, vKP.y); reflectedLight.indirectSpecular *= mix(0.2, 1.0, vKP.y);');
+  };
+  return m;
+}
+
+// collects the module instances of one building and turns them into two instanced LOD groups
+export class FacadeSet {
+  constructor(mat) { this.mat = mat; this.list = []; }
+  begin(b) { this.cur = { b, mods: new Map(), n: 0 }; this.list.push(this.cur); }
+  // x, z: middle of the bay on the glass plane; (nx, nz) outward normal; sizes in metres
+  add(name, x, y, z, nx, nz, w, h, look, depth = 1) {
+    const M = this.cur.mods; if (!M.has(name)) M.set(name, []); M.get(name).push([x, y, z, Math.atan2(nx, nz), w / KIT[name].w, h / KIT[name].h, depth, look]); this.cur.n++;
+  }
+  build() {
+    const root = new THREE.Group(); root.name = 'facade'; this.sets = [];
+    const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), p = new THREE.Vector3(), s = new THREE.Vector3();
+    for (const { b, mods } of this.list) {
+      const hi = new THREE.Group(), lo = new THREE.Group();
+      for (const [name, L] of mods) {
+        const mats = new THREE.InstancedBufferAttribute(new Float32Array(L.length * 16), 16), F = new Float32Array(L.length * 3), A = new Float32Array(L.length * 3), S = new Float32Array(L.length * 3), T = new Float32Array(L.length * 2), W = new Float32Array(L.length * 3);
+        L.forEach((e, i) => {
+          m4.compose(p.set(e[0], e[1], e[2]), q.setFromAxisAngle(up, e[3]), s.set(e[4], e[5], e[6])); m4.toArray(mats.array, i * 16);
+          const k = e[7]; k.wall.toArray(W, i * 3); k.frame.toArray(F, i * 3); k.acc.toArray(A, i * 3); k.slab.toArray(S, i * 3); T[i * 2] = k.layer;
+        });
+        const at = { iFrame: new THREE.InstancedBufferAttribute(F, 3), iAcc: new THREE.InstancedBufferAttribute(A, 3), iSlab: new THREE.InstancedBufferAttribute(S, 3), iTex: new THREE.InstancedBufferAttribute(T, 2) }, wall = new THREE.InstancedBufferAttribute(W, 3);
+        for (const [grp, lod] of [[hi, 'hi'], [lo, 'lo']]) {
+          const g0 = moduleGeometry(name, lod), g = new THREE.BufferGeometry(); g.setIndex(g0.index); for (const k in g0.attributes) g.setAttribute(k, g0.attributes[k]); for (const k in at) g.setAttribute(k, at[k]);
+          const im = new THREE.InstancedMesh(g, this.mat, 0); im.instanceMatrix = mats; im.instanceColor = wall; im.count = L.length; // both LODs share the instance buffers
+          im.receiveShadow = true; im.castShadow = false; im.computeBoundingSphere(); im.matrixAutoUpdate = false; grp.add(im);
+        }
+      }
+      hi.visible = false; root.add(hi, lo); this.sets.push({ hi, lo, x: b.c[0], z: b.c[1], r: Math.sqrt(b.A) * 0.6 });
+    }
+    return root;
+  }
+  // called every ~0.5 s with the player position
+  update(px, pz, near = 120) { for (const s of this.sets) { const d = Math.hypot(s.x - px, s.z - pz) - s.r, on = d < (s.hi.visible ? near + 12 : near); s.hi.visible = on; s.lo.visible = !on; } }
+}

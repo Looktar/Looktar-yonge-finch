@@ -615,6 +615,7 @@ export function buildWorld(scene, tex, quality) {
     for (const im of wheelsFar.children) { im.count = b; im.instanceMatrix.needsUpdate = true; }
   };
   updateCarLOD(START[0], START[1]);
+  const updateLOD = (px, pz, near) => { updateCarLOD(px, pz); city.facade.update(px, pz, near); };
   void hz;
   const fires = cars.filter(c => c.burn).map(c => ({ x: c.x, z: c.z }));
 
@@ -671,6 +672,6 @@ export function buildWorld(scene, tex, quality) {
   const named = []; for (const rd of roads) if (rd.name && rd.name !== 'Finch Bus Terminal') for (let i = 0; i < rd.p.length - 1; i++) named.push([rd.p[i][0], rd.p[i][1], rd.p[i + 1][0], rd.p[i + 1][1], rd.name]);
 
   const stats = { clutter: clutter.count, buildings: bl.length, heights: bl.stats, realTrees, fillTrees: trees.length - realTrees, detail: city.detail };
-  return { stats, col, lamps, fires, bmat, signalMat, hazMat, headsFl, poolFlMat, minimap: mm, mmS, named, cars, roads, onRoad, updateCarLOD };
+  return { stats, col, lamps, fires, bmat, signalMat, hazMat, headsFl, poolFlMat, minimap: mm, mmS, named, cars, roads, onRoad, updateLOD };
 }
 
