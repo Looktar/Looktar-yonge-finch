@@ -436,8 +436,8 @@ export function facadeMaterial(small) {
           }
           else if (t == tt.x) c = wallc * 0.78;
           else if (d.y < 0.0) c = shop ? mix(vec3(0.32, 0.3, 0.28), vec3(0.45, 0.36, 0.28), r2) : mix(vec3(0.34, 0.25, 0.18), vec3(0.5, 0.48, 0.45), rr); /* floor */
-          else { c = vec3(0.7); if (office && !shop) { vec2 pq = abs(fract(hp.xz / vec2(1.5, 1.7)) - 0.5); c = mix(c, vec3(5.0), step(pq.x, 0.2) * step(pq.y, 0.36)); } /* recessed ceiling lights, seen from the street */
-            if (shop) { vec2 pq = abs(fract(hp.xz / vec2(2.4, 2.4)) - 0.5); c = mix(vec3(0.55), vec3(3.0), step(pq.x, 0.12) * step(pq.y, 0.3)); } } /* ceiling (shops: light panels) */
+          else { c = vec3(0.7); float far = smoothstep(0.06, 0.2, max(dF.x, dF.y)); /* far away the fittings are smaller than a pixel: an even glow instead of white specks */ if (office && !shop) { vec2 pq = abs(fract(hp.xz / vec2(1.5, 1.7)) - 0.5); c = mix(c, vec3(5.0), mix(step(pq.x, 0.2) * step(pq.y, 0.36), 0.12, far)); } /* recessed ceiling lights, seen from the street */
+            if (shop) { vec2 pq = abs(fract(hp.xz / vec2(2.4, 2.4)) - 0.5); c = mix(vec3(0.55), vec3(3.0), mix(step(pq.x, 0.12) * step(pq.y, 0.3), 0.1, far)); } } /* ceiling (shops: light panels) */
           if (shop && t != tt.y) { /* shelving / counters along the walls, and a row of display units mid-floor */
             float sh = step(hp.y, 1.9) * (1.0 - step(0.42, fract(hp.y / 0.45)) * 0.7);
             float mid = step(abs(hp.z - D * 0.45), 0.5) * step(hp.y, 1.3);
@@ -740,7 +740,7 @@ export function buildCity(roads, col, small = false) {
     const rm = new THREE.MeshStandardMaterial({ color: 0x6f8a8c, roughness: 0.08, metalness: 0.35, transparent: true, opacity: 0.42, depthWrite: false, envMapIntensity: 1.2 });
     const im = new THREE.InstancedMesh(box, rm, balcRail.length);
     balcRail.forEach((s, i) => { e4.set(0, s[3], 0); q4.setFromEuler(e4); m4.compose(v4.set(s[0], s[1], s[2]), q4, s4.set(s[6], s[5], s[4])); im.setMatrixAt(i, m4); });
-    im.frustumCulled = false; im.renderOrder = 4; grp.add(im);
+    im.frustumCulled = false; im.renderOrder = 4; im.name = 'balcRail'; grp.add(im);
   }
   grp.add(fac.build()); fac.update(0, 100);
   grp.add(buildStorefronts(shopFronts, signs, awnings, (x, z) => Math.hypot(x, z - 60) < 330));

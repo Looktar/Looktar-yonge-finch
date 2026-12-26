@@ -2,6 +2,14 @@
 // fire button that also steers while held (mobile-shooter style), plus ADS / reload / jump / swap / light / pause.
 export const isTouch = () => (window.matchMedia && matchMedia('(pointer: coarse)').matches) || 'ontouchstart' in window || navigator.maxTouchPoints > 0;
 
+// Some phone browsers (Chrome on iPhone) already lay the page out clear of the notch and still report the notch's width: the
+// controls would then keep away from it twice. true: the page is too narrow to reach under the notch at all.
+export const clearOfNotch = (inner, left, right, long) => left + right > 0 && inner + left + right <= long + 1;
+export function fitInsets() {
+  const st = document.documentElement.style; for (const k of ['--sal', '--sar']) st.removeProperty(k); const cs = getComputedStyle(document.documentElement), px = k => parseFloat(cs.getPropertyValue(k)) || 0;
+  if (innerWidth > innerHeight && clearOfNotch(innerWidth, px('--sal'), px('--sar'), Math.max(screen.width, screen.height))) for (const k of ['--sal', '--sar']) st.setProperty(k, '0px');
+}
+
 export function initTouch(api) {
   const $ = id => document.getElementById(id);
   const layer = $('touch'); layer.style.display = 'block';

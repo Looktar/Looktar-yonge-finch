@@ -2,6 +2,7 @@
 // Car space: front is +z, y up, tyres on y = 0. Every car is an instance; the ones near the player get the full model
 // (body with interior, lamps, plates, wheels + see-through glass), the rest a closed shell with a sixth of the triangles.
 import * as THREE from 'three';
+import { cluster } from './slim.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 
 // overall size without mirrors [length, width] for collisions, and how often each kind shows up in traffic here
@@ -80,9 +81,9 @@ export function buildCars(scene, cars, base = '', small = false) {
   const update = (px, pz, near = 45, sees = null) => { // sees(x, y, z, r): phones leave out the cars behind the camera
     last = [px, pz, near, sees]; const n2 = near * near;
     for (const S of sets) {
-      let p = 0, q = 0;
-      S.mine.forEach((c, i) => { if (sees && !sees(c.x, 0.8, c.z, 3.2)) return; const isN = (c.x - px) ** 2 + (c.z - pz) ** 2 < n2, k = isN ? p++ : q++; for (const im of isN ? S.near : S.far) { im.setMatrixAt(k, S.M[i]); if (im.instanceColor) im.setColorAt(k, S.C[i]); im.geometry.attributes.aFx.setXYZ(k, c.haz && !c.burn ? 1 : 0, c.burn ? 1 : 0, c.dirt); } });
-      for (const [set, n] of [[S.near, p], [S.far, q]]) for (const im of set) { im.count = n; im.instanceMatrix.needsUpdate = true; im.geometry.attributes.aFx.needsUpdate = true; if (im.instanceColor) im.instanceColor.needsUpdate = true; }
+      let p = 0, q = 0, z = 0;
+      S.mine.forEach((c, i) => { if (sees && !sees(c.x, 0.8, c.z, 3.2)) return; const d2 = (c.x - px) ** 2 + (c.z - pz) ** 2, isN = d2 < n2, dot = S.dot && d2 > 4200, k = isN ? p++ : dot ? z++ : q++; for (const im of isN ? S.near : dot ? S.dot : S.far) { im.setMatrixAt(k, S.M[i]); if (im.instanceColor) im.setColorAt(k, S.C[i]); im.geometry.attributes.aFx.setXYZ(k, c.haz && !c.burn ? 1 : 0, c.burn ? 1 : 0, c.dirt); } });
+      for (const [set, n] of [[S.near, p], [S.far, q], [S.dot || [], z]]) for (const im of set) { im.count = n; im.instanceMatrix.needsUpdate = true; im.geometry.attributes.aFx.needsUpdate = true; if (im.instanceColor) im.instanceColor.needsUpdate = true; }
     }
   };
   const ready = Promise.all([new GLTFLoader().setPath(base + 'models/').loadAsync('cars.glb'), tex('cars_col' + s + '.webp', true), tex('cars_orm' + s + '.webp')]).then(([gltf, col, orm]) => {
@@ -91,7 +92,8 @@ export function buildCars(scene, cars, base = '', small = false) {
     for (const k of NAMES) {
       const mine = cars.filter(c => c.kind === k), n = mine.length; if (!n) continue;
       const make = (g, mat, paint) => { const q = g.clone(); q.setAttribute('aFx', new THREE.InstancedBufferAttribute(new Float32Array(n * 3), 3)); const im = new THREE.InstancedMesh(q, mat, n); if (paint) im.setColorAt(0, new THREE.Color()); im.name = 'car_' + k; im.userData.dynamic = true; im.frustumCulled = false; im.castShadow = paint; im.receiveShadow = true; scene.add(im); return im; };
-      sets.push({ mine, near: [make(G[k], body, true), make(G[k + '_glass'], glass, false)], far: [make(G[k + '_far'], body, true)], C: mine.map(c => new THREE.Color(c.burn ? '#0d0b0a' : c.c)),
+      sets.push({ mine, near: [make(G[k], body, true), make(G[k + '_glass'], glass, false)], far: [make(G[k + '_far'], body, true)], dot: small ? [make(cluster(G[k + '_far'], 0.3), body, true)] : null, // phones: a rough shell beyond 65 m
+        C: mine.map(c => new THREE.Color(c.burn ? '#0d0b0a' : c.c)),
         M: mine.map(c => new THREE.Matrix4().compose(new THREE.Vector3(c.x, 0, c.z), c.tilt ? new THREE.Quaternion().setFromEuler(e.set(c.tilt[0], c.a, c.tilt[1])) : new THREE.Quaternion().setFromAxisAngle(up, c.a), one)) });
     }
     if (last) update(...last);

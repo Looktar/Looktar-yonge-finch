@@ -8,14 +8,15 @@ import { SMAAPass } from 'three/examples/jsm/postprocessing/SMAAPass.js';
 import { N8AOPass } from 'n8ao';
 import { Reflector } from 'three/examples/jsm/objects/Reflector.js';
 import { WET } from './pbr.js';
-import { makeFinalPass, LOOK } from './post.js';
+import { makeFinalPass, PhoneScenePass, LOOK } from './post.js';
 import { Feel, Stamina, TUNE as FEEL } from './feel.js';
 import { buildWorld, makeTextures, EXT, CELL, GN, PLAY_C, PLAY_R, START, rng } from './world.js';
 import { Particles, makeSky, photoSky, loadSky, Sfx, SUN } from './fx.js';
 import { carU } from './cars.js';
 import { TREE_T } from './trees.js';
 import { loadZombieAssets, ZombieActor, zombiePose } from './zombie.js';
-import { isTouch, initTouch } from './touch.js';
+import { isTouch, initTouch, fitInsets } from './touch.js';
+import { DynRes } from './dynres.js';
 import { initSurf } from './surf.js';
 import { makeWeapon, loadWeapons, reloadTime, reloadEvents, flashTextures, makeFlash, casingGeo, casingMats } from './weapons.js';
 
@@ -25,7 +26,7 @@ const shown = new Map(); const put = (id, key, v) => { const k = id + key; if (s
 const QUAL = { high: { pr: 1.5, bloom: true, shadow: 4096, aa: true, ao: 'full', lights: 6, refl: 0.6, vol: 14 }, mid: { pr: 1, bloom: true, shadow: 2048, aa: true, ao: 'half', lights: 4, refl: 0.45, vol: 10 }, low: { pr: 0.75, bloom: false, shadow: 0, aa: false, ao: false, lights: 2, refl: 0, vol: 0 } };
 // diagnosis switches: ?nowet or #nowet (artifact links only carry a plain #name); #safe turns all of them off
 const QS = new URLSearchParams(location.search); const HS = location.hash.slice(1); const OFF = k => QS.has('no' + k) || HS === 'no' + k || HS === 'safe';
-const TOUCH = isTouch(); if (TOUCH) { document.body.classList.add('touch'); QUAL.low.pr = 1; QUAL.mid.pr = 1; for (const k in QUAL) QUAL[k].small = true; QUAL.high.shadow = 2048; QUAL.high.lights = 3; QUAL.mid.lights = 2; QUAL.low.lights = 1; for (const k in QUAL) QUAL[k].prDyn = Math.min(devicePixelRatio, 1.2); /* start light, dynRes climbs when there is room */ }
+const TOUCH = isTouch(); if (TOUCH) { document.body.classList.add('touch'); fitInsets(); addEventListener('resize', fitInsets); QUAL.low.pr = 1.25; QUAL.mid.pr = 2; QUAL.high.pr = 2.5; for (const k in QUAL) QUAL[k].small = true; QUAL.high.shadow = 2048; QUAL.high.lights = 3; QUAL.mid.lights = 2; QUAL.low.lights = 1; for (const k in QUAL) QUAL[k].prDyn = Math.min(devicePixelRatio, QUAL[k].pr, 1.6); /* start light, dynRes climbs when there is room */ }
 // phones now default to mid too (shadows, bloom, a little volumetric light); applyQuality trims the costly parts on
 // touch devices and dynamic resolution keeps the frame rate. A saved choice from before v0.7.0 is ignored once,
 // because the old default saved 'low' for every phone that had ever pressed Start.
@@ -42,6 +43,9 @@ renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure
 renderer.shadowMap.enabled = true; renderer.shadowMap.type = TOUCH ? THREE.BasicShadowMap : THREE.PCFSoftShadowMap;
 if (TOUCH) { // phones: one bilinear comparison (4 fetches) instead of the soft filter's two dozen, and the map is only redrawn after a walk (cullTick)
   renderer.shadowMap.autoUpdate = false;
+  // draw what shares a shader together: every switch sends all lights and matrices again (their GPUs sort out depth themselves)
+  const prog = m => { if (m.__prog === undefined) { const p = renderer.properties.get(m).currentProgram; if (!p) return 1e6 + m.id; Object.defineProperty(m, '__prog', { value: p.id, configurable: true }); } return m.__prog; };
+  renderer.setOpaqueSort((a, b) => a.groupOrder - b.groupOrder || a.renderOrder - b.renderOrder || prog(a.material) - prog(b.material) || a.material.id - b.material.id || a.z - b.z || a.id - b.id);
   THREE.ShaderChunk.shadowmap_pars_fragment = THREE.ShaderChunk.shadowmap_pars_fragment.replace('shadow = texture2DCompare( shadowMap, shadowCoord.xy, shadowCoord.z );', `vec2 st = shadowCoord.xy * shadowMapSize - 0.5, sf = fract(st), sb = (floor(st) + 0.5) / shadowMapSize, sp = 1.0 / shadowMapSize;
 			shadow = mix(mix(texture2DCompare(shadowMap, sb, shadowCoord.z), texture2DCompare(shadowMap, sb + vec2(sp.x, 0.0), shadowCoord.z), sf.x), mix(texture2DCompare(shadowMap, sb + vec2(0.0, sp.y), shadowCoord.z), texture2DCompare(shadowMap, sb + sp, shadowCoord.z), sf.x), sf.y);`);
 }
@@ -211,6 +215,7 @@ const sanitize = new ShaderPass({ uniforms: { tDiffuse: { value: null } }, verte
 composer.addPass(sanitize);
 let vmPass = null; // added once vmScene exists
 vmPass = new RenderPass(vmScene, vmCam); vmPass.clear = false; vmPass.clearDepth = true; composer.addPass(vmPass);
+const phonePass = TOUCH ? new PhoneScenePass(scene, camera, vmScene, vmCam, () => vmRoot.visible, sanitize.material, OFF('msaa') ? 0 : 4) : null; if (phonePass) composer.addPass(phonePass);
 const bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.42, 0.5, 0.95); composer.addPass(bloom);
 const finalPass = makeFinalPass(TOUCH); composer.addPass(finalPass); const outPass = new OutputPass(); outPass.enabled = false; composer.addPass(outPass); // Saltline-style camera pass (tone map, look, shafts, grain) instead of OutputPass
 { const r0 = finalPass.render.bind(finalPass); let tPrev = performance.now(); finalPass.render = (r, wb, rb, dt, mask) => { const t = performance.now(); finalPass.update(r, rb.texture, Math.min(0.1, (t - tPrev) / 1000), camera, SUN); tPrev = t; r0(r, wb, rb, dt, mask); }; }
@@ -229,11 +234,12 @@ const grade = new ShaderPass({
 composer.addPass(grade);
 
 function applyQuality() {
-  if (TOUCH) { Q.refl = 0; Q.aa = false; if (Q.pr < 1.5 && Q.shadow > 0) Q.pr = 1.5; } /* phones: no mirror pass or SMAA; sharper base resolution, scaled down by dynres if slow */
-  renderer.setPixelRatio(Math.min(devicePixelRatio, Q.prDyn || Q.pr)); renderer.setSize(innerWidth, innerHeight); composer.setPixelRatio(Math.min(devicePixelRatio, Q.prDyn || Q.pr)); composer.setSize(innerWidth, innerHeight); if (typeof finalPass !== 'undefined') { const pr = Math.min(devicePixelRatio, Q.pr); finalPass.setSize(innerWidth * pr, innerHeight * pr); }
+  if (TOUCH) { Q.refl = 0; Q.aa = false; } /* phones: no mirror pass or SMAA (multisampling instead); the scene's size follows dynRes, the canvas keeps the screen's and the last pass enlarges */
+  { const pr = Math.min(devicePixelRatio, TOUCH ? Math.max(2, Q.pr) : Q.prDyn || Q.pr); if (renderer.getPixelRatio() !== pr || canvas.width !== Math.floor(innerWidth * pr) || canvas.height !== Math.floor(innerHeight * pr)) { renderer.setPixelRatio(pr); renderer.setSize(innerWidth, innerHeight); } }
+  composer.setPixelRatio(Math.min(devicePixelRatio, Q.prDyn || Q.pr)); composer.setSize(innerWidth, innerHeight); if (!TOUCH) { const pr = Math.min(devicePixelRatio, Q.pr); finalPass.setSize(innerWidth * pr, innerHeight * pr); }
   bloom.enabled = Q.bloom; if (typeof finalPass !== 'undefined') finalPass.enabled = !OFF('post'); if (typeof outPass !== 'undefined') outPass.enabled = OFF('post'); lampLights.forEach((l, i) => l.visible = i < Q.lights);
   if (OFF('ao') || (TOUCH && !window.__aoForce)) Q.ao = false; if (OFF('wet')) Q.refl = 0; if (OFF('bloom')) Q.bloom = false;
-  aoPass.enabled = !!Q.ao; basePass.enabled = !Q.ao; aoPass.configuration.halfRes = Q.ao !== 'full'; smaa.enabled = Q.aa;
+  aoPass.enabled = !!Q.ao; basePass.enabled = !Q.ao; if (phonePass) { phonePass.enabled = !Q.ao; basePass.enabled = false; sanitize.enabled = !!Q.ao; } aoPass.configuration.halfRes = Q.ao !== 'full'; smaa.enabled = Q.aa;
   if (typeof mirror !== 'undefined') { mirror.visible = Q.refl > 0; WET.uReflOn.value = Q.refl > 0 ? 1 : 0; WET.uCityOn.value = Q.refl > 0 || !(Q.shadow > 0) ? 0 : 1; if (!(Q.refl > 0)) WET.tRefl.value = WET.BLACK; const pr = Math.min(devicePixelRatio, Q.pr); mirror.getRenderTarget().setSize(Math.max(64, Math.round(innerWidth * pr * Q.refl)), Math.max(64, Math.round(innerHeight * pr * Q.refl))); }
   if (typeof sun !== 'undefined') { const on = Q.shadow > 0; if (sun.castShadow !== on || (on && sun.shadow.mapSize.x !== Q.shadow)) { sun.castShadow = on; if (on) { sun.shadow.mapSize.set(Q.shadow, Q.shadow); if (sun.shadow.map) { sun.shadow.map.dispose(); sun.shadow.map = null; } } scene.traverse(o => { if (o.material) o.material.needsUpdate = true; }); } }
 }
@@ -281,10 +287,12 @@ const TYPES = { walk: { hp: 100, sp: [1.0, 1.6], dmg: 12, sc: 1 }, run: { hp: 70
 const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _e = new THREE.Euler(), _v = new THREE.Vector3(), _c = new THREE.Color();
 // build every shader and upload every texture behind the menu, so that turning around never has to wait for one
 async function warmUp() {
+  if (TOUCH) scene.traverse(o => { for (const mt of [].concat(o.material || [])) if (mt.alphaTest > 0) mt.alphaToCoverage = true; }); // leaves, fences and letters: edges smoothed by the multisampling
   const rt = renderer.getRenderTarget(), seen = new Set(); renderer.setRenderTarget(composer.renderTarget1); // the target decides the colour output, which is part of the shader
   const jobs = [renderer.compileAsync(scene, camera), renderer.compileAsync(vmScene, vmCam)]; renderer.setRenderTarget(rt);
   for (const sc of [scene, vmScene]) sc.traverse(o => { for (const mt of [].concat(o.material || [])) for (const k in mt) { const t = mt[k]; if (t && t.isTexture && t.image && !t.isRenderTargetTexture && !seen.has(t)) { seen.add(t); renderer.initTexture(t); } } });
   await Promise.race([Promise.all(jobs), new Promise(r => setTimeout(r, 15000))]);
+  if (TOUCH && !navigator.webdriver) for (let i = 0; i < 4; i++) { camera.position.set(START[0], 1.7, START[1]); camera.rotation.set(0, i * Math.PI / 2, 0); CULL.dirty = true; cullTick(); composer.render(); await new Promise(r => setTimeout(r, 0)); } // the GPU finishes a shader at its first use: look around once behind the menu
 }
 const assetsReady = Promise.all([loadZombieAssets(ev => { if (ev && ev.total) $('start').textContent = '加载角色 ' + Math.round(ev.loaded / ev.total * 100) + '%'; }), loadWeapons(WEAP, '', TOUCH), W.carsReady, skyReady]).then(async ([a]) => {
   ZA = a; for (let i = 0; i < ZMAX; i++) { const ac = new ZombieActor(a, 'soldier'); ac.root.traverse(o => { if (o.isMesh) o.castShadow = !TOUCH; }); ac.root.visible = false; ac.free = true; scene.add(ac.root); actors.push(ac); }
@@ -673,23 +681,18 @@ const CULL = { x: 1e9, z: 1e9, yaw: 9, pitch: 9, sx: 1e9, sz: 1e9, loads: -1, al
 function cullTick() {
   if (!W.cullView) return; const m = CULL, p = camera.position, e = camera.rotation;
   const sh = Q.shadow > 0 && (Math.hypot(p.x - m.sx, p.z - m.sz) > 12 || m.loads !== W.loads || !sun.shadow.map);
-  if (!sh && !m.all && !m.dirty && Math.hypot(p.x - m.x, p.z - m.z) < 0.8 && Math.abs(e.y - m.yaw) < 0.05 && Math.abs(e.x - m.pitch) < 0.05) return;
+  if (!sh && !m.all && !m.dirty && Math.hypot(p.x - m.x, p.z - m.z) < 0.8 && Math.abs(e.y - m.yaw) < 0.08 && Math.abs(e.x - m.pitch) < 0.06) return;
   W.cullView(camera, sh ? 140 : 0); Object.assign(m, { x: p.x, z: p.z, yaw: e.y, pitch: e.x, all: sh, dirty: false });
   if (sh) { placeSun(p.x, p.z); renderer.shadowMap.needsUpdate = true; m.sx = p.x; m.sz = p.z; m.loads = W.loads; }
 }
 
-// dynamic resolution (as Saltline does, 0.6-1.0 of the target): step the pixel ratio down when frames run long and back
-// up when there is headroom; a step down that does not help is undone (the browser caps the frame rate, or the scripts
-// are the limit). Skipped under automation so test screenshots stay comparable.
-const DYN = { acc: 0, n: 0, good: 0, hold: 0, before: 0, from: 0 };
+// dynamic resolution (dynres.js). Phones never go below 1.25: under that the street turns to blocks, and it hardly ever
+// was the pixels that held them up. Skipped under automation so test screenshots stay comparable.
+const DYN = new DynRes();
 function dynRes(ms) {
   if (S.state !== 'play' || navigator.webdriver || OFF('dynres') || !(ms > 0) || ms > 500) return;
-  const D = DYN; D.acc += ms; D.n++; if (D.acc < 800) return;
-  const avg = D.acc / D.n, now = performance.now(), top = Math.min(devicePixelRatio, Q.pr), low = TOUCH ? 0.8 : top * 0.55, cur = Math.min(top, Q.prDyn || top); D.acc = D.n = 0; let next = cur;
-  if (D.from && avg > D.before * 0.93) { next = D.from; D.from = 0; D.wait = Math.min(480000, (D.wait || 15000) * 2); D.hold = now + D.wait; } // no gain: put it back and leave it
-  else if (avg > 19.5) { D.good = 0; if (now > D.hold && cur > low + 0.01) { D.before = avg; D.from = cur; next = Math.max(low, cur * Math.max(0.75, Math.sqrt(16 / avg))); } else D.from = 0; }
-  else { D.from = 0; if (avg < 17.8 && ++D.good >= 4 && now > D.hold && cur < top) { next = Math.min(top, cur * 1.12); D.good = 0; if (D.up && now - D.up < 9000) D.hold = now + 15000; D.up = now; } }
-  if (Math.abs(next - cur) / cur > 0.03) { Q.prDyn = next; applyQuality(); }
+  const top = Math.min(devicePixelRatio, Q.pr), low = TOUCH ? Math.min(top, 1.25) : top * 0.55, cur = Math.min(top, Q.prDyn || top), next = DYN.step(ms, performance.now(), cur, low, top);
+  if (next !== cur) { Q.prDyn = next; applyQuality(); }
 }
 function frame(now) {
   requestAnimationFrame(frame); frameNo++;
@@ -704,14 +707,15 @@ function frame(now) {
   if (S.state !== 'pause') ambient(dt, t);
   if (S.state === 'play' && (!TOUCH || frameNo % 3 === 0)) drawMinimap();
   grade.uniforms.uTime.value = t;  grade.uniforms.uDmg.value = S.state === 'play' ? Math.max(S.dmgT, S.hp < 30 ? 0.35 + Math.sin(t * 6) * 0.1 : 0) : 0; grade.uniforms.uLow.value = S.state === 'play' ? Math.max(0, (40 - S.hp) / 40) : 0;
-  grade.enabled = grade.uniforms.uDmg.value > 0 || grade.uniforms.uLow.value > 0;
+  if (TOUCH) { finalPass.uniforms.uDmg.value = grade.uniforms.uDmg.value; finalPass.uniforms.uLow.value = grade.uniforms.uLow.value; grade.enabled = false; } else grade.enabled = grade.uniforms.uDmg.value > 0 || grade.uniforms.uLow.value > 0;
   if (S.state === 'menu') updateZombies(dt * 0.6);
-  vmRoot.visible = (S.state === 'play' || S.state === 'pause') && !window.__noVm; vmPass.enabled = vmRoot.visible;
+  vmRoot.visible = (S.state === 'play' || S.state === 'pause') && !window.__noVm; vmPass.enabled = vmRoot.visible && !(phonePass && phonePass.enabled); // phones draw the gun together with the street
+ 
   try { composer.render(); } catch (err) {
     console.error(err); renderFails = (renderFails || 0) + 1;
     if (renderFails === 3) { Q.refl = 0; Q.ao = false; finalPass.enabled = false; outPass.enabled = true; applyQuality(); const d = document.createElement('div'); d.style.cssText = 'position:fixed;left:8px;bottom:8px;z-index:99;color:#fb8;font:12px monospace;background:#000a;padding:4px 8px'; d.textContent = '渲染出错，已切换到简化画面：' + String(err && err.message || err).slice(0, 120); document.body.appendChild(d); }
   }
-  fpsN++; if (now - fpsT > 1000) { $('fps').textContent = fpsN + ' FPS'; fpsN = 0; fpsT = now; }
+  fpsN++; if (now - fpsT > 1000) { $('fps').textContent = fpsN + ' FPS' + (TOUCH ? ' · ' + composer._pixelRatio.toFixed(2) + 'x' : ''); fpsN = 0; fpsT = now; }
 }
 let fpsN = 0, fpsT = 0, renderFails = 0;
 computeFlow(START[0], START[1]);

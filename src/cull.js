@@ -11,7 +11,8 @@ export class InstanceCuller {
 
   // im: instances that never move. far: left out beyond this distance (m). facing: pieces of a wall, whose local +z points
   // out of the building: they are left out when seen from behind, where their own building hides them.
-  add(im, { far = 1e6, facing = false } = {}) {
+  // from: nothing nearer than this (a finer model stands there); then far is a hard limit too
+  add(im, { far = 1e6, facing = false, from = 0, cut = from > 0 } = {}) {
     const n = im.count, g = im.geometry, attrs = [im.instanceMatrix]; if (im.instanceColor) attrs.push(im.instanceColor);
     for (const k in g.attributes) if (g.attributes[k].isInstancedBufferAttribute) attrs.push(g.attributes[k]);
     for (const a of attrs) a.setUsage(THREE.DynamicDrawUsage);
@@ -22,7 +23,7 @@ export class InstanceCuller {
       if (nrm) { const e = _m.elements, l = Math.hypot(e[8], e[10]) || 1; nrm[i * 2] = e[8] / l; nrm[i * 2 + 1] = e[10] / l; }
     }
     im.frustumCulled = false; im.userData.culled = true;
-    const it = { im, n, attrs, full: attrs.map(a => a.array.slice()), at, nrm, far, hidden: new Uint8Array(n), sig: -1 }; this.items.push(it); return it;
+    const it = { im, n, attrs, full: attrs.map(a => a.array.slice()), at, nrm, far, from2: from * from, cut2: cut ? far * far : 1e12, hidden: new Uint8Array(n), sig: -1 }; this.items.push(it); return it;
   }
 
   // every InstancedMesh under root that is not looked after by its own module; far(name) gives the distance limit
@@ -41,13 +42,14 @@ export class InstanceCuller {
     const ex = this.eye.x, ez = this.eye.z, ring = this.ring, runs = this.runs || (this.runs = []); let kept = 0;
     const P = this.planes || (this.planes = new Float64Array(20)); for (let k = 0; k < 5; k++) { const p = this.frustum.planes[k === 4 ? 5 : k]; P[k * 4] = p.normal.x; P[k * 4 + 1] = p.normal.y; P[k * 4 + 2] = p.normal.z; P[k * 4 + 3] = p.constant; } // four sides and the near plane
     for (const it of this.items) {
-      const { im, n, at, nrm, hidden, attrs, full, far, group } = it; if (group && !group.visible) { it.sig = -1; continue; }
+      const { im, n, at, nrm, hidden, attrs, full, far, group, from2, cut2 } = it; if (group && !group.visible) { it.sig = -1; continue; }
       let run = -1, sig = 7, m = 0;
       for (let i = 0, o = 0; i < n; i++, o += 4) {
         let on = false;
         if (!hidden[i]) {
           const x = at[o], y = at[o + 1], z = at[o + 2], r = at[o + 3], dx = x - ex, dz = z - ez, d2 = dx * dx + dz * dz;
-          if (ring && d2 < ring * ring) on = true;
+          if (d2 < from2 || d2 >= cut2) on = false;
+          else if (ring && d2 < ring * ring) on = true;
           else if (d2 < (far + r) * (far + r) && !(nrm && dx * nrm[i * 2] + dz * nrm[i * 2 + 1] > 2)) {
             on = true; for (let k = 0; k < 20; k += 4) if (P[k] * x + P[k + 1] * y + P[k + 2] * z + P[k + 3] < -r) { on = false; break; }
           }
