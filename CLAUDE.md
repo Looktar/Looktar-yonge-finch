@@ -25,6 +25,7 @@ npm run serve     # http://localhost:8765/ （必须走 http，file:// 下角色
 - 进度看 `docs/PROGRESS.md`，决定记 `docs/DECISIONS.md`（D-xx 只增不改），以后的想法写 `docs/BACKLOG.md`，外来素材登记 `CREDITS.md`。
 - 每个改动开新分支，提 PR 合并进 `main`；PR 模板在 `.github/PULL_REQUEST_TEMPLATE.md`。
 - 合并前：`npm run build && npm run check && npm run lint && npm test && npm run smoke` 全绿，冒烟截图亲自看一遍。
+- 每次更新完，回复用户时都要附上试玩链接 https://looktar.github.io/Looktar-yonge-finch/ （用户要求）。
 - 发版时改 `package.json` 的 `version`（菜单底部显示），再 `npm run build`。
 - `main` 推送后 GitHub Actions 自动发布 `dist/` 到 GitHub Pages：https://looktar.github.io/Looktar-yonge-finch/ （网址区分大小写；仓库 Settings → Pages → Source 已选 GitHub Actions）。
 - 已知但还没修的 bug 先写成 `it.fails` 测试。
