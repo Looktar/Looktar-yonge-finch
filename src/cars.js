@@ -7,8 +7,8 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 
 // overall size without mirrors [length, width] for collisions, and how often each kind shows up in traffic here
 export const CARS = {
-  sedan: { len: 4.75, wid: 1.84, share: 0.36 }, suv: { len: 4.75, wid: 1.9, share: 0.3 }, hatch: { len: 4.28, wid: 1.72, share: 0.1 },
-  van: { len: 4.93, wid: 1.84, share: 0.1 }, wagon: { len: 4.73, wid: 1.84, share: 0.04 }, pickup: { len: 5.44, wid: 1.96, share: 0.1 },
+  sedan: { len: 4.75, wid: 1.84, ht: 1.45, share: 0.36 }, suv: { len: 4.75, wid: 1.9, ht: 1.78, share: 0.3 }, hatch: { len: 4.28, wid: 1.72, ht: 1.48, share: 0.1 },
+  van: { len: 4.93, wid: 1.84, ht: 1.89, share: 0.1 }, wagon: { len: 4.73, wid: 1.84, ht: 1.5, share: 0.04 }, pickup: { len: 5.44, wid: 1.96, ht: 1.8, share: 0.1 },
 };
 const NAMES = Object.keys(CARS);
 export function pickKind(x) { for (const k of NAMES) { x -= CARS[k].share; if (x < 0) return k; } return 'sedan'; }

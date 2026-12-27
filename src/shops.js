@@ -241,10 +241,10 @@ export const frontsOf = id => FRONTS.filter(f => f.b === id);
 
 /* edges: Map(front -> edge of its building); wallFace(edge, x0, x1, y0, y1, front) draws a piece of plain wall */
 export function buildShops(edges, wallFace, block, small) {
-  const { t, where } = drawAtlas(small), part = [0, 1, 2].map(() => ({ solid: new Buf(), panes: new Buf(), signs: new Buf() })); let sd = 7; const rnd = () => (sd = (sd * 16807) % 2147483647) / 2147483647;
+  const { t, where } = drawAtlas(small), part = [0, 1, 2].map(() => ({ solid: new Buf(), panes: new Buf(), signs: new Buf() })); let sd = 7; const panes = [], rnd = () => (sd = (sd * 16807) % 2147483647) / 2147483647;
   for (const [f0, e] of edges) {
     const f = expand(f0, e.L), F = new Front(e, { ...part[e.q[1] < -20 ? 0 : e.q[1] < 200 ? 1 : 2], where }), h = Math.max(f.h || 0, e.H + (f.at ? 0.12 : 0)), fr = f.frame, rev = f.rev || 0.16, wallC = f.wall[1];
-    const holes = [...(f.glass || []), ...(f.win || []), ...(f.door || []), ...(f.open || [])], wall = f.deep ? (a, b, y0, y1) => F.box(a, b, y0, y1, -rev, 0, wallC, 5, 0.7) : (a, b, y0, y1) => wallFace(e, a, b, y0, y1, f, h);
+    panes.push({ o: F.o, t: F.X, n: F.Z, L: e.L, r: [...(f.glass || []), ...(f.win || [])].map(q => q.slice(0, 4)) }); const holes = [...(f.glass || []), ...(f.win || []), ...(f.door || []), ...(f.open || [])], wall = f.deep ? (a, b, y0, y1) => F.box(a, b, y0, y1, -rev, 0, wallC, 5, 0.7) : (a, b, y0, y1) => wallFace(e, a, b, y0, y1, f, h);
     // the wall, cut around its openings
     const xs = [...new Set([0, e.L, ...holes.flatMap(q => [q[0], q[1]])])].filter(x => x >= 0 && x <= e.L).sort((a, b) => a - b);
     for (let i = 0; i < xs.length - 1; i++) { const a = xs[i], b = xs[i + 1], m = (a + b) / 2; if (b - a < 1e-3) continue; const cut = holes.filter(q => q[0] < m && q[1] > m).map(q => [q[2], q[3]]).sort((p, q) => p[0] - q[0]); let y = 0; for (const [c0, c1] of cut) { if (c0 > y + 1e-3) wall(a, b, y, c0); y = Math.max(y, c1); } if (h > y) wall(a, b, y, h); }
@@ -319,5 +319,5 @@ export function buildShops(edges, wallFace, block, small) {
     const a = new THREE.Mesh(geo(solid, [['aCol', solid.A, 3], ['aFx', solid.B, 4], ['aLoc', solid.U, 3]]), mats[0]), g = new THREE.Mesh(geo(panes, [['aTint', panes.A, 1]]), mats[1]), q = new THREE.Mesh(geo(signs, [['uv', signs.U, 2], ['aGlow', signs.A, 1]]), mats[2]);
     a.castShadow = a.receiveShadow = true; g.renderOrder = 5; for (const m of [a, g, q]) { m.matrixAutoUpdate = false; grp.add(m); } grp.userData.tris += solid.P.length / 9;
   }
-  return grp;
+  grp.userData.panes = panes; return grp; // panes: where the glass is, for bullets
 }

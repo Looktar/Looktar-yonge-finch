@@ -7,6 +7,7 @@ import { X } from './data_x.js';
 import { buildCity } from './buildings.js';
 import { buildTrees, mergeTrees, lidarTrees, noTrees } from './trees.js';
 import { SUN } from './fx.js';
+import { MAT } from './combat.js';
 import { WET, groundMaterial, ribbonMaterial, wornMaterial, WEAR } from './pbr.js';
 import { CARS, pickKind, buildCars } from './cars.js';
 import { buildGasStation, onGasLot, GAS, GAS_CARS, gasCar, GAS_HEDGE } from './gas.js';
@@ -34,13 +35,20 @@ export const START = [-6, 128];
 export const XING = [-3, 92];     // Yonge & Finch intersection
 
 // ---------- collision system ----------
+const ptSeg = (px, pz, ax, az, bx, bz) => { const dx = bx - ax, dz = bz - az, t = Math.max(0, Math.min(1, ((px - ax) * dx + (pz - az) * dz) / (dx * dx + dz * dz || 1e-9))); return Math.hypot(px - ax - dx * t, pz - az - dz * t); };
+// shortest distance between two segments on the ground plane, 0 where they cross
+export function segDist(ax, az, bx, bz, cx, cz, dx, dz) {
+  const s = (px, pz, qx, qz, rx, rz) => (qx - px) * (rz - pz) - (qz - pz) * (rx - px);
+  if (s(ax, az, bx, bz, cx, cz) * s(ax, az, bx, bz, dx, dz) < 0 && s(cx, cz, dx, dz, ax, az) * s(cx, cz, dx, dz, bx, bz) < 0) return 0;
+  return Math.min(ptSeg(ax, az, cx, cz, dx, dz), ptSeg(bx, bz, cx, cz, dx, dz), ptSeg(cx, cz, ax, az, bx, bz), ptSeg(dx, dz, ax, az, bx, bz));
+}
 export class Collision {
-  constructor() { this.tops = []; this.edges = []; this.cells = new Map(); this.blocked = new Uint8Array(GN * GN); this.polys = []; }
-  addPoly(p, block = true, top = 99) { // top: height in metres, so that shots pass over low things
+  constructor() { this.tops = []; this.mats = []; this.hitId = -1; this.edges = []; this.cells = new Map(); this.blocked = new Uint8Array(GN * GN); this.polys = []; }
+  addPoly(p, block = true, top = 99, mat = MAT.STONE) { // top: height in metres, so that shots pass over low things; mat: what a bullet hits
     if (area(p) < 0) p = p.slice().reverse();
     this.polys.push(p);
     for (let i = 0; i < p.length; i++) {
-      const a = p[i], b = p[(i + 1) % p.length]; const id = this.edges.length / 4; this.edges.push(a[0], a[1], b[0], b[1]); this.tops.push(top);
+      const a = p[i], b = p[(i + 1) % p.length]; const id = this.edges.length / 4; this.edges.push(a[0], a[1], b[0], b[1]); this.tops.push(top); this.mats.push(mat);
       const x0 = Math.min(a[0], b[0]), x1 = Math.max(a[0], b[0]), z0 = Math.min(a[1], b[1]), z1 = Math.max(a[1], b[1]);
       for (let ix = Math.floor((x0 + EXT) / ECELL); ix <= Math.floor((x1 + EXT) / ECELL); ix++)
         for (let iz = Math.floor((z0 + EXT) / ECELL); iz <= Math.floor((z1 + EXT) / ECELL); iz++) {
@@ -55,8 +63,8 @@ export class Collision {
         if (pip(cx, cz, p)) this.blocked[ix + iz * GN] = 1;
       }
   }
-  addLine(a, b, top = 99) {
-    const id = this.edges.length / 4; this.edges.push(a[0], a[1], b[0], b[1]); this.tops.push(top);
+  addLine(a, b, top = 99, mat = MAT.STONE) {
+    const id = this.edges.length / 4; this.edges.push(a[0], a[1], b[0], b[1]); this.tops.push(top); this.mats.push(mat);
     const L = Math.hypot(b[0] - a[0], b[1] - a[1]); const seen = new Set();
     for (let s = 0; s <= L; s += 1) { const x = a[0] + (b[0] - a[0]) * s / L, z = a[1] + (b[1] - a[1]) * s / L;
       const k = Math.floor((x + EXT) / ECELL) + Math.floor((z + EXT) / ECELL) * EN; if (!seen.has(k)) { seen.add(k); let c = this.cells.get(k); if (!c) this.cells.set(k, c = []); c.push(id); }
@@ -85,9 +93,23 @@ export class Collision {
     }
     return hit;
   }
-  // first wall hit distance along a horizontal ray; with a start height y and a slope it clears what is lower
+  // can a body of radius r walk the straight line from a to b without touching anything?
+  clear(ax, az, bx, bz, r) {
+    const E = this.edges, seen = new Set(), L = Math.hypot(bx - ax, bz - az), n = Math.ceil(L / (ECELL / 2)) || 1, R = r + 0.01;
+    for (let i = 0; i <= n; i++) {
+      const x = ax + (bx - ax) * i / n, z = az + (bz - az) * i / n;
+      for (let ix = Math.floor((x - 2.1 + EXT) / ECELL); ix <= Math.floor((x + 2.1 + EXT) / ECELL); ix++) for (let iz = Math.floor((z - 2.1 + EXT) / ECELL); iz <= Math.floor((z + 2.1 + EXT) / ECELL); iz++) {
+        const k = ix + iz * EN; if (seen.has(k)) continue; seen.add(k); const c = this.cells.get(k); if (!c) continue;
+        for (const id of c) if (segDist(ax, az, bx, bz, E[id * 4], E[id * 4 + 1], E[id * 4 + 2], E[id * 4 + 3]) < R) return false;
+      }
+    }
+    return true;
+  }
+  // unit normal of edge id on the side a ray along dx, dz comes from
+  normal(id, dx, dz) { const E = this.edges, ex = E[id * 4 + 2] - E[id * 4], ez = E[id * 4 + 3] - E[id * 4 + 1], L = Math.hypot(ex, ez) || 1, s = ez * dx - ex * dz > 0 ? -1 : 1; return [ez / L * s, -ex / L * s]; }
+  // first wall hit distance along a horizontal ray (its edge is left in hitId); with a start height y and a slope it clears what is lower
   ray(ox, oz, dx, dz, maxD, y = null, slope = 0) {
-    const L = Math.hypot(dx, dz) || 1; dx /= L; dz /= L; let best = maxD; const seen = new Set(); const E = this.edges;
+    const L = Math.hypot(dx, dz) || 1; dx /= L; dz /= L; let best = maxD; const seen = new Set(); const E = this.edges; this.hitId = -1;
     for (let s = 0; s <= maxD + ECELL; s += ECELL / 3) {
       if (s > best + ECELL) break;
       const x = ox + dx * s, z = oz + dz * s; const k = Math.floor((x + EXT) / ECELL) + Math.floor((z + EXT) / ECELL) * EN;
@@ -96,7 +118,7 @@ export class Collision {
         const ax = E[id * 4], az = E[id * 4 + 1], ex = E[id * 4 + 2] - ax, ez = E[id * 4 + 3] - az;
         const den = dx * ez - dz * ex; if (Math.abs(den) < 1e-9) continue;
         const t = ((ax - ox) * ez - (az - oz) * ex) / den, u = ((ax - ox) * dz - (az - oz) * dx) / den;
-        if (t > 0 && u >= 0 && u <= 1 && t < best && (y === null || y + slope * t < this.tops[id])) best = t;
+        if (t > 0 && u >= 0 && u <= 1 && t < best && (y === null || y + slope * t < this.tops[id])) { best = t; this.hitId = id; }
       }
     }
     return best;
@@ -319,10 +341,12 @@ function pavedMask(roads, bl) {
   g.fillStyle = '#000';
   for (const line of A.split('\n')) { const f = line.split('|'); if (f[1] !== 'park' && f[1] !== 'gras' && f[1] !== 'pitc') continue; const p = dec(f[2]); if (p.length >= 3) poly(p, 0); }
   g.fillStyle = g.strokeStyle = '#fff'; poly(GAS.site, 5); poly([[18, 158], [31, 158], [32, 198], [18, 198]], 0); poly(PARK.site, 0); // no lawn around the pumps; the park lays its own
+  /* what is grass, for bullets: 1 where nothing is paved (roads are asked separately) */
+  const px = g.getImageData(0, 0, S, S).data, lawn = new Uint8Array(S * S); for (let i = 0; i < S * S; i++) lawn[i] = px[i * 4] < 128 ? 1 : 0;
   // soften the edges a little
   const c2 = document.createElement('canvas'); c2.width = c2.height = S; const g2 = c2.getContext('2d'); g2.filter = 'blur(1.5px)'; g2.drawImage(c, 0, 0);
   const t = new THREE.CanvasTexture(c2); t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping; t.colorSpace = THREE.NoColorSpace; t.flipY = false;
-  return { tex: t, x0: -EXT, z0: -EXT, size: EXT * 2 };
+  return { tex: t, x0: -EXT, z0: -EXT, size: EXT * 2, lawnAt: (x, z) => { const i = Math.floor((x + EXT) * k), j = Math.floor((z + EXT) * k); return i >= 0 && j >= 0 && i < S && j < S && lawn[i + j * S] === 1; } };
 }
 
 // where wheels, water and drips have marked the ground (see WEAR in pbr.js): R wheel paths, G silt along kerbs, walls
@@ -400,7 +424,7 @@ export function buildWorld(scene, tex, quality) {
   const city = buildCity(roads, col, quality.small); scene.add(city.grp); if (culler) city.facade.useCuller(culler);
   const bl = city.list, bmat = city.mat;
   wearMap(roads, bl, quality.small);
-  const ground = buildGround(tex, roadMat, pavedMask(roads, bl)); scene.add(ground);
+  const paved = pavedMask(roads, bl), ground = buildGround(tex, roadMat, paved); scene.add(ground);
   const r = rng(2024);
 
   // road proximity grid (to keep props/cars sensible)
@@ -450,7 +474,7 @@ export function buildWorld(scene, tex, quality) {
   pools.count = ip;
   for (const m of [heads, headsOff, headsFl, pools, poolsFl]) { m.instanceMatrix.needsUpdate = true; m.frustumCulled = false; scene.add(m); }
   scene.add(lampKit().instanced(lamps.map(l => [l.x, l.z, Math.atan2(l.ax, l.az)]), 'lampPoles'));
-  for (const l of lamps) col.addPoly([[l.x - 0.15, l.z - 0.15], [l.x + 0.15, l.z - 0.15], [l.x + 0.15, l.z + 0.15], [l.x - 0.15, l.z + 0.15]], false);
+  for (const l of lamps) col.addPoly([[l.x - 0.15, l.z - 0.15], [l.x + 0.15, l.z - 0.15], [l.x + 0.15, l.z + 0.15], [l.x - 0.15, l.z + 0.15]], false, 99, MAT.METAL);
 
 
   // ---- traffic signals ----
@@ -463,7 +487,7 @@ export function buildWorld(scene, tex, quality) {
     const ang = Math.atan2(x - px || 0.01, z - pz || 0.01);
     sigPole.push([px, pz, ang]); // pole, arm and heads are a Kit (props.js), instanced below
     for (const g of SIGNAL_LENSES()) { g.rotateY(ang); g.translate(px, 0, pz); sigLamp.push(g.toNonIndexed()); }
-    col.addPoly([[px - 0.2, pz - 0.2], [px + 0.2, pz - 0.2], [px + 0.2, pz + 0.2], [px - 0.2, pz + 0.2]], false);
+    col.addPoly([[px - 0.2, pz - 0.2], [px + 0.2, pz - 0.2], [px + 0.2, pz + 0.2], [px - 0.2, pz + 0.2]], false, 99, MAT.METAL);
     // Toronto street-name blade on the mast arm, naming the street the arm reaches over
     const tip = [px + Math.sin(ang) * 4.5, pz + Math.cos(ang) * 4.5];
     const nr = nearestRoad(roads, tip[0], tip[1], ['pri', 'sec', 'ter', 'res']);
@@ -503,7 +527,7 @@ export function buildWorld(scene, tex, quality) {
     frame.rotateY(face).translate(bx, 0, bz); scene.add(new THREE.Mesh(frame, poleMat));
     const board = new THREE.PlaneGeometry(10, 3.5).translate(0, 11.2, -0.1).rotateY(face).translate(bx, 0, bz);
     scene.add(new THREE.Mesh(board, new THREE.MeshStandardMaterial({ map: bt, emissiveMap: bt, emissive: 0xffffff, emissiveIntensity: 0.7, roughness: 0.6 })));
-    col.addPoly([[bx - 0.5, bz - 0.5], [bx + 0.5, bz - 0.5], [bx + 0.5, bz + 0.5], [bx - 0.5, bz + 0.5]], false);
+    col.addPoly([[bx - 0.5, bz - 0.5], [bx + 0.5, bz - 0.5], [bx + 0.5, bz + 0.5], [bx - 0.5, bz + 0.5]], false, 99, MAT.METAL);
     const kc = document.createElement('canvas'); kc.width = 128; kc.height = 256; const k = kc.getContext('2d');
     k.fillStyle = '#d2d2cc'; k.fillRect(0, 0, 128, 150); k.strokeStyle = '#111'; k.lineWidth = 5; k.strokeRect(6, 6, 116, 138);
     k.fillStyle = '#111'; k.beginPath(); k.moveTo(48, 120); k.bezierCurveTo(48, 80, 82, 82, 82, 48); k.lineTo(70, 48); k.lineTo(90, 22); k.lineTo(108, 48); k.lineTo(96, 48); k.bezierCurveTo(96, 92, 62, 92, 62, 120); k.closePath(); k.fill();
@@ -515,7 +539,7 @@ export function buildWorld(scene, tex, quality) {
     for (const [x, z, a] of [[-3.4, 85, Math.PI], [3.2, 101, 0]]) {
       kpost.push(new THREE.CylinderGeometry(0.05, 0.05, 2.4, 6).translate(x, 1.2, z).toNonIndexed());
       const pg = new THREE.PlaneGeometry(0.62, 1.24).translate(0, 1.55, 0.06).rotateY(a).translate(x, 0, z); kparts.push(pg.toNonIndexed());
-      col.addPoly([[x - 0.15, z - 0.15], [x + 0.15, z - 0.15], [x + 0.15, z + 0.15], [x - 0.15, z + 0.15]], false);
+      col.addPoly([[x - 0.15, z - 0.15], [x + 0.15, z - 0.15], [x + 0.15, z + 0.15], [x - 0.15, z + 0.15]], false, 99, MAT.METAL);
     }
     scene.add(new THREE.Mesh(mergeGeometries(kpost), poleMat));
     scene.add(new THREE.Mesh(mergeGeometries(kparts), new THREE.MeshStandardMaterial({ map: kt, roughness: 0.55, side: THREE.DoubleSide })));
@@ -556,7 +580,7 @@ export function buildWorld(scene, tex, quality) {
   for (let i = 0; i < 6; i++) tryCar(XING[0] + (r() - 0.5) * 26, XING[1] + (r() - 0.5) * 26, r() * Math.PI * 2);
   const bysd = cars.slice().sort((a, b) => Math.hypot(a.x - XING[0], a.z - XING[1]) - Math.hypot(b.x - XING[0], b.z - XING[1]));
   for (let i = 0; i < Math.min(4, bysd.length); i += 1) if (i !== 1) bysd[i].burn = true;
-  const solid = c => { const K = CARS[c.kind], ca = Math.cos(c.a), sa = Math.sin(c.a), hw = K.wid / 2 + 0.05, hl = K.len / 2, corner = (dx, dz) => [c.x + dx * ca + dz * sa, c.z - dx * sa + dz * ca]; col.addPoly([corner(-hw, -hl), corner(hw, -hl), corner(hw, hl), corner(-hw, hl)]); };
+  const solid = c => { const K = CARS[c.kind], ca = Math.cos(c.a), sa = Math.sin(c.a), hw = K.wid / 2 + 0.05, hl = K.len / 2, corner = (dx, dz) => [c.x + dx * ca + dz * sa, c.z - dx * sa + dz * ca]; col.addPoly([corner(-hw, -hl), corner(hw, -hl), corner(hw, hl), corner(-hw, hl)], true, K.ht, MAT.CAR); };
   for (const c of cars) {
     c.kind = pickKind(r()); c.dirt = r(); if (c.burn) c.tilt = [(r() - 0.5) * 0.04, (r() - 0.5) * 0.06]; // wrecks sit a little crooked
     solid(c);
@@ -575,7 +599,7 @@ export function buildWorld(scene, tex, quality) {
   for (const t of trees) if (onPark(t.x, t.z)) { t.r = Math.min(2.7, Math.max(2.1, t.r)); t.H = Math.min(9.4, Math.max(7.6, t.H)); t.ev = false; t.slim = 0.55; } /* honey locusts and birches on thin trunks; the lidar merged their crowns */
   cityMap(bl, trees);
   const wood = buildTrees(scene, trees, [...city.hedges, ...GAS_HEDGE.map(([x, z]) => [x, z, Math.atan2(GAS.dir[0], GAS.dir[1]), 1.25])].filter(h => !onRoad(h[0], h[1]) && !col.isBlocked(h[0], h[1])), SUN, quality.tree || (culler ? 34 : 48), culler, parkShrubs(quality.small));
-  for (const t of trees) if (inPlay(t)) col.addPoly([[t.x - 0.25, t.z - 0.25], [t.x + 0.25, t.z - 0.25], [t.x + 0.25, t.z + 0.25], [t.x - 0.25, t.z + 0.25]], false);
+  for (const t of trees) if (inPlay(t)) col.addPoly([[t.x - 0.25, t.z - 0.25], [t.x + 0.25, t.z - 0.25], [t.x + 0.25, t.z + 0.25], [t.x - 0.25, t.z + 0.25]], false, 99, MAT.WOOD);
 
   // ---- street furniture from OSM: sidewalks, crossings, fences, canopies, poles & wires, hydro towers, hydrants, signs ----
   addStreetscape(scene, { small: quality.small, col, roads, onRoad, rng: r, X: XD, walkMat, PLAY_C, PLAY_R });
@@ -614,6 +638,7 @@ export function buildWorld(scene, tex, quality) {
     culler.addAll(scene, far); clutter.ready.then(() => { culler.addAll(scene, far); W.loads++; }); fleet.ready.then(() => { W.loads++; });
     W.cullView = (camera, ring) => { parts.show(camera.position.x, camera.position.z); culler.look(camera, ring); follow(camera.position.x, camera.position.z); return culler.pack(); };
   }
-  return Object.assign(W, { height: parkHeight, groundHit: parkHit, stats, col, lamps, fires, bmat, signalMat, carsReady: fleet.ready, headsFl, poolFlMat, minimap: mm, mmS, named, cars, roads, onRoad, updateLOD });
+  return Object.assign(W, { height: parkHeight, groundHit: parkHit, stats, col, lamps, fires, bmat, signalMat, carsReady: fleet.ready, headsFl, poolFlMat, minimap: mm, mmS, named, cars, roads, onRoad, updateLOD, panes: city.panes,
+    softAt: (x, z) => (onPark(x, z) ? parkHeight(x, z) > 0.01 : !onRoad(x, z) && !onGasLot(x, z) && paved.lawnAt(x, z)) }); // softAt: soil or grass underfoot
 }
 

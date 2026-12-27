@@ -11,6 +11,7 @@ import { HM, BX } from './data_x.js';
 import { nearestRoad } from './street.js';
 import { masonryMaterial, wallArrays, WALL_LAYERS, WALL_OLD, WALL_SURF, wearTexture } from './pbr.js';
 import { LH } from './data_h.js';
+import { MAT } from './combat.js';
 import { FacadeSet, kitMaterial, layBays, BAYS } from './facade.js';
 
 const dec = s => { const v = s.split(',').map(Number); const p = []; let x = 0, z = 0; for (let i = 0; i < v.length; i += 2) { x += v[i]; z += v[i + 1]; p.push([x / 2, z / 2]); } return p; };
@@ -22,6 +23,7 @@ const pick = (r, a) => a[Math.floor(r() * a.length) % a.length];
 
 // style ids (shared with the facade shader)
 export const ST = { HB: 0, HS: 1, HV: 2, CONDO: 3, GLASS: 4, RIB: 5, NAC: 6, RET: 7, BRK: 8, TRN: 9, INST: 10, MECH: 11, SLAB: 12, RFLAT: 14, RSH: 15, RGL: 16, PAR: 18, GLZ: 19, GLM: 20, PBRK: 21, PSTU: 22, PGRA: 23 }; // GLZ / GLM: clear / mirrored glass plane behind the modelled facade kit
+const GLASSY = new Set([ST.GLASS, ST.RIB, ST.NAC, ST.RGL, ST.GLZ, ST.GLM]); // glass from top to bottom
 const HOUSE = { de: 1, ho: 1, se: 1, te: 1 };
 
 const PALS = {
@@ -621,7 +623,7 @@ export function buildCity(roads, col, small = false) {
     // clipped hedge along the foot of the residential blocks, with gaps
     if (useKit && b.mh < 1 && b.res && b.st !== ST.HOUSE) for (const e of edges) if (e && !e.front && e.L > 7) for (let s = 1.5, k = 0; s < e.L - 2.5; s += 2, k++) if (k % 7 !== 5) hedges.push([e.a[0] + e.tx * (s + 1) + e.nx * 1.7, e.a[1] + e.tz * (s + 1) + e.nz * 1.7, Math.atan2(e.nx, e.nz), 2]);
     if (useKit) kitCorners(gb, b, edges, seed, pod ? pod.h : y0, wallTop);
-    if (b.mh < 1) col.addPoly(p);
+    if (b.mh < 1) col.addPoly(p, true, 99, GLASSY.has(b.st) ? MAT.GLASS : MAT.STONE);
 
     // floor-slab edges standing proud of the wall on apartment towers without wrap-around balconies: the
     // horizontal concrete lines that give Toronto condo and 1970s slab towers their depth
@@ -777,7 +779,7 @@ export function buildCity(roads, col, small = false) {
     if (colsG.length) { const cm = new THREE.Mesh(mergeGeometries(colsG), new THREE.MeshStandardMaterial({ color: 0x5f6568, roughness: 0.45, metalness: 0.6 })); cm.castShadow = cm.receiveShadow = true; grp.add(cm); list.columns = colsG.length / 2; }
   }
   const verts = geo.attributes.position.count;
-  return { grp, mesh, mat, list, hedges, facade: fac, stats: list.stats, detail: { verts, balconies: balcSlab.length + balcRail.length, signs: signs.length, awnings: awnings.length } };
+  return { grp, mesh, mat, list, hedges, panes: shops.userData.panes, facade: fac, stats: list.stats, detail: { verts, balconies: balcSlab.length + balcRail.length, signs: signs.length, awnings: awnings.length } };
 }
 
 // corner posts where two modelled walls meet, and the missing corner of slab bands that wrap around

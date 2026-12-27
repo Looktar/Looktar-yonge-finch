@@ -1,3 +1,4 @@
+import { Bank } from './sound.js';
 import * as THREE from 'three';
 
 // ---------- particles ----------
@@ -117,12 +118,14 @@ export function photoSky(tex, gain = 1, sat = 1) {
 }
 export const loadSky = () => new Promise(res => new THREE.TextureLoader().load('tex/sky.webp', t => { t.colorSpace = THREE.NoColorSpace; t.wrapS = THREE.RepeatWrapping; t.generateMipmaps = false; t.minFilter = t.magFilter = THREE.LinearFilter; res(t); }, undefined, () => res(null)));
 
-// ---------- audio (all synthesized) ----------
+// ---------- audio: recordings (sound.js) with synthesised stand-ins until they have loaded ----------
+const HITS = ['stone', 'metal', 'glass', 'stone', 'dirt', 'metal']; // by MAT in combat.js
 export class Sfx {
-  constructor() { this.ok = false; }
+  constructor() { this.ok = false; this.bank = new Bank(); }
   init() {
     if (this.ok) return; try { this.ctx = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { return; }
-    const c = this.ctx; this.ok = true; this.master = c.createGain(); this.master.gain.value = 0.7; this.master.connect(c.destination);
+    const c = this.ctx; this.ok = true; this.master = c.createGain(); this.master.gain.value = 0.7; const comp = c.createDynamicsCompressor(); comp.threshold.value = -12; comp.knee.value = 8; comp.ratio.value = 5; comp.attack.value = 0.002; comp.release.value = 0.16; this.master.connect(comp); comp.connect(c.destination); // several loud sounds at once squeeze each other instead of clipping
+    this.bank.open(c, this.master);
     const len = c.sampleRate * 2; this.noise = c.createBuffer(1, len, c.sampleRate); const d = this.noise.getChannelData(0); for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
     // evening city bed: distant traffic rumble + gusting wind (the streets are empty, the city around is not)
     const src = c.createBufferSource(); src.buffer = this.noise; src.loop = true; src.playbackRate.value = 0.6; const f = c.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 260; const g = c.createGain(); g.gain.value = 0.2;
@@ -143,19 +146,27 @@ export class Sfx {
     const g = c.createGain(); g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(gain, t + 0.01); g.gain.exponentialRampToValueAtTime(0.0001, t + dur); const p = c.createStereoPanner(); p.pan.value = pan;
     o.connect(g); g.connect(p); p.connect(this.master); o.start(t); o.stop(t + dur + 0.05);
   }
-  shot(kind) { if (!this.ok) return; if (kind === 1) { this.burst(0.5, 1400, 0.7, 1.2); this.tone(120, 40, 0.35, 0.9); } else if (kind === 2) { this.burst(0.18, 2600, 0.8, 0.7, 'bandpass'); this.tone(200, 60, 0.15, 0.5); } else { this.burst(0.22, 2000, 0.6, 0.85); this.tone(150, 50, 0.18, 0.6); } }
+  rec(name, o) { return this.ok && this.bank.play(name, o); }
+  shot(kind) { if (!this.ok || this.rec(['rifle', 'shotgun', 'pistol'][kind], { vol: [0.72, 1, 0.74][kind], spread: 0.025 })) return; if (kind === 1) { this.burst(0.5, 1400, 0.7, 1.2); this.tone(120, 40, 0.35, 0.9); } else if (kind === 2) { this.burst(0.18, 2600, 0.8, 0.7, 'bandpass'); this.tone(200, 60, 0.15, 0.5); } else { this.burst(0.22, 2000, 0.6, 0.85); this.tone(150, 50, 0.18, 0.6); } }
   click() { if (this.ok) this.tone(1800, 1200, 0.04, 0.15, 'square'); }
   reload() { if (!this.ok) return; this.tone(900, 700, 0.05, 0.15, 'square'); this.tone(500, 300, 0.07, 0.15, 'square', 0, 0.35); this.tone(1100, 900, 0.05, 0.18, 'square', 0, 0.9); }
   // reload foley, fired at keyframe times by the viewmodel animation (layered: a metallic click + a filtered noise body)
-  magOut() { if (!this.ok) return; this.tone(420, 260, 0.06, 0.18, 'square'); this.burst(0.14, 1400, 2.5, 0.25, 'bandpass'); this.tone(180, 120, 0.12, 0.12, 'triangle', 0, 0.05); }
-  magIn() { if (!this.ok) return; this.burst(0.06, 2600, 3, 0.35, 'bandpass'); this.tone(1500, 1100, 0.035, 0.22, 'square'); this.tone(240, 160, 0.08, 0.16, 'triangle', 0, 0.02); }
-  bolt() { if (!this.ok) return; this.burst(0.05, 3200, 4, 0.4, 'bandpass'); this.tone(900, 600, 0.05, 0.22, 'square'); this.burst(0.09, 1200, 2, 0.25, 'bandpass', 0, 0.06); }
-  shell() { if (!this.ok) return; this.burst(0.05, 2200, 3, 0.25, 'bandpass'); this.tone(700, 520, 0.04, 0.12, 'triangle'); }
-  rack() { if (!this.ok) return; this.burst(0.07, 1600, 2.5, 0.35, 'bandpass'); this.tone(500, 330, 0.06, 0.18, 'square'); this.burst(0.07, 2000, 2.5, 0.35, 'bandpass', 0, 0.16); this.tone(620, 420, 0.05, 0.18, 'square', 0, 0.16); }
-  hit() { if (this.ok) { this.burst(0.12, 700, 1.5, 0.5, 'bandpass'); } }
-  head() { if (this.ok) { this.tone(2200, 1800, 0.06, 0.2, 'triangle'); } }
+  magOut() { if (!this.ok || this.rec('magOut', { vol: 0.8 })) return; this.tone(420, 260, 0.06, 0.18, 'square'); this.burst(0.14, 1400, 2.5, 0.25, 'bandpass'); this.tone(180, 120, 0.12, 0.12, 'triangle', 0, 0.05); }
+  magIn() { if (!this.ok || this.rec('magIn', { vol: 0.8 })) return; this.burst(0.06, 2600, 3, 0.35, 'bandpass'); this.tone(1500, 1100, 0.035, 0.22, 'square'); this.tone(240, 160, 0.08, 0.16, 'triangle', 0, 0.02); }
+  bolt() { if (!this.ok || this.rec('bolt', { vol: 0.8 })) return; this.burst(0.05, 3200, 4, 0.4, 'bandpass'); this.tone(900, 600, 0.05, 0.22, 'square'); this.burst(0.09, 1200, 2, 0.25, 'bandpass', 0, 0.06); }
+  shell() { if (!this.ok || this.rec('shell', { vol: 0.9 })) return; this.burst(0.05, 2200, 3, 0.25, 'bandpass'); this.tone(700, 520, 0.04, 0.12, 'triangle'); }
+  rack() { if (!this.ok || this.rec('rack', { vol: 0.85 })) return; this.burst(0.07, 1600, 2.5, 0.35, 'bandpass'); this.tone(500, 330, 0.06, 0.18, 'square'); this.burst(0.07, 2000, 2.5, 0.35, 'bandpass', 0, 0.16); this.tone(620, 420, 0.05, 0.18, 'square', 0, 0.16); }
+  hit(vol = 0.62) { if (this.ok && !this.rec('flesh', { vol, spread: 0.08 })) this.burst(0.12, 700, 1.5, 0.5, 'bandpass'); }
+  head(vol = 0.75) { if (this.ok && !this.rec('head', { vol, spread: 0.05 })) this.tone(2200, 1800, 0.06, 0.2, 'triangle'); }
+  kill(head) { if (this.ok && !this.rec(head ? 'headkill' : 'kill', { vol: head ? 0.95 : 0.85, spread: 0.05 })) this.burst(0.18, head ? 1400 : 500, 1.2, 0.7, 'bandpass'); }
+  bash() { if (this.ok && !this.rec('bash', { vol: 1, spread: 0.06 })) this.burst(0.2, 300, 1, 0.9); }
+  swing() { if (this.ok) this.rec('swing', { vol: 0.5, spread: 0.1 }); }
+  /* at: { vol, pan, dist } from place(): a body dropping, a bullet landing, a zombie dying. Sound needs 3 ms per metre */
+  fall(at) { this.rec('fall', { vol: 0.9 * at.vol, pan: at.pan, spread: 0.1 }); }
+  impact(mat, at, k = 1) { if (!this.rec(HITS[mat], { vol: 0.75 * k * at.vol, pan: at.pan, spread: 0.12, delay: at.dist / 340, low: at.dist > 25 ? 3500 : 0 })) return; if (mat === 1 && Math.random() < 0.3) this.rec('ric', { vol: 0.4 * at.vol, pan: at.pan, spread: 0.15, delay: at.dist / 340 }); }
+  die(at, deep) { if (!this.rec('die', { vol: 0.75 * at.vol, pan: at.pan, rate: deep ? 0.68 : 1, spread: 0.12 })) this.groan(at.pan, 0.25, deep); }
   hurt() { if (this.ok) { this.tone(90, 45, 0.3, 0.8); this.burst(0.2, 400, 1, 0.6); } }
-  groan(pan, vol, deep) { if (!this.ok) return; const c = this.ctx, t = c.currentTime; const o = c.createOscillator(); o.type = 'sawtooth'; const f0 = (deep ? 55 : 85) + Math.random() * 40; o.frequency.setValueAtTime(f0, t); o.frequency.linearRampToValueAtTime(f0 * (0.7 + Math.random() * 0.2), t + 1.1);
+  groan(pan, vol, deep) { if (!this.ok || this.rec('groan', { vol: vol * 1.5, pan, rate: deep ? 0.7 : 1, spread: 0.12 })) return; const c = this.ctx, t = c.currentTime; const o = c.createOscillator(); o.type = 'sawtooth'; const f0 = (deep ? 55 : 85) + Math.random() * 40; o.frequency.setValueAtTime(f0, t); o.frequency.linearRampToValueAtTime(f0 * (0.7 + Math.random() * 0.2), t + 1.1);
     const lfo = c.createOscillator(); lfo.frequency.value = 6 + Math.random() * 6; const lg = c.createGain(); lg.gain.value = 8; lfo.connect(lg); lg.connect(o.frequency);
     const f = c.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = 500 + Math.random() * 400; f.Q.value = 3; const g = c.createGain(); g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + 0.2); g.gain.exponentialRampToValueAtTime(0.0001, t + 1.2);
     const p = c.createStereoPanner(); p.pan.value = pan; o.connect(f); f.connect(g); g.connect(p); p.connect(this.master); o.start(t); lfo.start(t); o.stop(t + 1.3); lfo.stop(t + 1.3); }

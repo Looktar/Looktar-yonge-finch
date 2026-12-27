@@ -52,6 +52,7 @@ export function initTouch(api) {
   tap('tAds', () => { api.toggleAds(); $('tAds').classList.toggle('lit', api.ads()); });
   tap('tReload', () => api.reload());
   tap('tJump', d => api.jump(d), true);
+  tap('tBash', () => api.bash());
   tap('tSwap', () => api.swap());
   tap('tLight', () => api.light());
   tap('tPause', () => api.pause());

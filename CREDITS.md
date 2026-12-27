@@ -18,6 +18,7 @@
 | 汽车模型（`dist/models/cars*`）："Generic passenger car pack"，由 `tools/blender_cars.py` 处理（改尺寸、分离车漆颜色、加安省车牌、合并图集、做远处简化版） | comrade1280，[Sketchfab](https://sketchfab.com/3d-models/20f9af9b8a404d5cb022ac6fe87f21f5) | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
 | 磨损遮罩（`dist/tex/wear.webp`）：旧沥青航拍、掉漆混凝土两张扫描 + 自制雨水流痕，由 `tools/build_wear.py` 合成 | [Poly Haven](https://polyhaven.com)：aerial_asphalt_01、painted_concrete | CC0 |
 | 黄昏天空（`dist/tex/sky.webp`），由 `tools/build_sky.py` 镜像、转向并压缩 | [Poly Haven](https://polyhaven.com/a/belfast_sunset_puresky)：Belfast Sunset (Pure Sky) | CC0 |
+| 枪声、命中、弹着、低吼等录音（`dist/snd/fx.mp3`），由 `tools/build_sounds.py` 剪辑并叠加合成层 | [USC Sound Effects Archive](https://archive.org/details/usc-sound-effect-archive)（Internet Archive）：SSE Library 的 GUNS、BULLETS、CREATURES、FIGHT、METAL、GLASS、DIRT & SAND，Red Library 的 Guns Misc、Fights，GOLD TAPE 35 Gun Shots | CC0 1.0 |
 | 环境光遮蔽 | [N8AO](https://github.com/N8python/n8ao) | CC0 |
 | 渲染引擎 | [three.js](https://threejs.org) | MIT |
 | 字体 Oswald、Barlow Condensed、Noto Sans SC | Google Fonts | SIL OFL |

@@ -1,10 +1,13 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
+import { unbend } from './combat.js';
 
 // Rigged character: Soldier.glb from the three.js examples (Mixamo rig). Michelle was dropped in v0.6.0 (cartoon look).
 // Both use the same mixamorig skeleton, so the soldier's Walk/Run/Idle clips drive both.
 const B = n => 'mixamorig' + n;
+const MOVED = ['Spine', 'Spine1', 'Neck', 'Head', 'LeftArm', 'RightArm', 'LeftForeArm', 'RightForeArm', 'LeftUpLeg', 'RightUpLeg', 'LeftLeg', 'RightLeg', 'LeftFoot', 'RightFoot']; // bones posed here
+const BONES = [...MOVED, 'Hips', 'LeftHand', 'RightHand'];
 
 export async function loadZombieAssets(onProgress) {
   const loader = new GLTFLoader();
@@ -90,7 +93,7 @@ export class ZombieActor {
     this.uni = { uFlash: { value: 0 }, uSeed: { value: Math.random() * 50 }, uTint: { value: new THREE.Color(1, 1, 1) }, uNS: { value: 6 } };
     { let ms = 1; this.body.traverse(o => { if (o.isSkinnedMesh) { const w = new THREE.Vector3(); o.updateWorldMatrix(true, false); o.getWorldScale(w); ms = w.x; } }); this.uni.uNS.value = 6 * ms; }
     this.body.traverse(o => { if (o.isMesh) { o.material = zombify(o.material, this.uni); o.frustumCulled = false; } });
-    this.bones = {}; for (const n of ['Hips', 'Spine', 'Spine1', 'Spine2', 'Neck', 'Head', 'LeftArm', 'RightArm', 'LeftForeArm', 'RightForeArm', 'LeftShoulder', 'RightShoulder']) this.bones[n] = this.body.getObjectByName(B(n));
+    this.bones = {}; for (const n of BONES) this.bones[n] = this.body.getObjectByName(B(n)); this.moved = MOVED.map(n => this.bones[n]).filter(Boolean); this.base = this.moved.map(o => o.quaternion.clone());
     this.mixer = new THREE.AnimationMixer(this.body);
     this.actions = {}; for (const k in src.clips) { this.actions[k] = this.mixer.clipAction(src.clips[k]); }
     this.cur = null;
@@ -100,6 +103,11 @@ export class ZombieActor {
     for (const sx of [-1, 1]) { const e = new THREE.Mesh(eyeGeo, eyeMat); const wp = hp.clone().add(new THREE.Vector3(sx * 0.032, 0.075, 0.095)); hb.worldToLocal(wp); e.position.copy(wp); e.scale.setScalar(0.012 / ws.x); hb.add(e); }
     this.headWorld = new THREE.Vector3();
   }
+  /* advance the clip. The mixer only writes a bone when its value has changed, so the poses added on top of the last frame are
+     taken off first; otherwise they would pile up on every bone the clip holds still */
+  animate(dt) { this.moved.forEach((o, i) => o.quaternion.copy(this.base[i])); this.mixer.update(dt); this.moved.forEach((o, i) => this.base[i].copy(o.quaternion)); }
+  // world position of a bone, for hit testing
+  at(name) { const o = this.bones[name]; if (!o) return null; const e = o.matrixWorld.elements; return [e[12], e[13], e[14]]; }
   play(name, timeScale) {
     const a = this.actions[name]; a.timeScale = timeScale;
     if (this.cur === a) return; if (this.cur) this.cur.fadeOut(0.25); a.reset().fadeIn(0.25).play(); a.time = Math.random() * a.getClip().duration; this.cur = a;
@@ -116,21 +124,45 @@ function aimBone(bone, dirWorld, amount) { // point bone's +Y toward dirWorld (b
   bone.getWorldQuaternion(_q); _v.copy(_up).applyQuaternion(_q); const target = _q2.setFromUnitVectors(_v, _v2.copy(dirWorld).normalize()).multiply(_q);
   const w = _q.clone().slerp(target, amount); bone.parent.getWorldQuaternion(_q2); bone.quaternion.copy(_q2.invert().multiply(w)); bone.updateMatrixWorld(true);
 }
-export function zombiePose(a, z, t) {
-  const yaw = z.yaw; const right = _ax.set(Math.cos(yaw), 0, -Math.sin(yaw)); const fwd = new THREE.Vector3(Math.sin(yaw), 0, Math.cos(yaw));
+const N = new THREE.Vector3(), P = new THREE.Vector3(), U = new THREE.Vector3(), _d = new THREE.Vector3(), Y = new THREE.Vector3(0, 1, 0);
+const mixDir = (n, p, u, down = 0) => _d.copy(N).multiplyScalar(n).addScaledVector(P, p).addScaledVector(U, u).addScaledVector(Y, -down); // front, left, headwards, down
+export const DROP = 0.47; // how far the hips come down when kneeling (m)
+
+/* everything that is added to the clip. z.body: reactions to hits (combat.js); f: fallAt() of a dying one, else null.
+   N, P, U: the body's front, left and up, which tip over together with it */
+export function zombiePose(a, z, t, f = null) {
+  const b = a.bones, run = z.type === 'run' && !(z.body && z.body.limp), R = z.body, limp = f ? f.limp : 0, live = 1 - limp, q = a.root.quaternion; N.set(0, 0, 1).applyQuaternion(q); P.set(1, 0, 0).applyQuaternion(q); U.set(0, 1, 0).applyQuaternion(q); _ax.copy(P);
   a.root.updateMatrixWorld(true);
-  const b = a.bones; const run = z.type === 'run';
-  if (b.Spine1) rotateWorld(b.Spine1, right, (run ? 0.35 : 0.22) + Math.sin(z.phase * 2) * 0.04 + (z.swing > 0 ? 0.2 : 0));
-  if (b.Neck) rotateWorld(b.Neck, fwd, Math.sin(t * 0.7 + z.seed) * 0.25 + z.lean);
-  if (b.Head) rotateWorld(b.Head, right, -0.25 + Math.sin(t * 1.3 + z.seed) * 0.12);
-  // reaching arms (walkers), flailing (runners), swing on attack
-  const sw = z.swing > 0 ? Math.sin(z.swing / 0.35 * Math.PI) : 0;
+  const kn = f ? Math.max(f.knees, (z.knelt || 0) * (1 - unbend(f.tilt))) : R ? R.kneel : 0, seed = z.seed, sw = z.swing > 0 ? Math.sin(z.swing / 0.35 * Math.PI) : 0;
+  // torso: stoop, sway, and the push of the last hit
+  if (R && b.Spine && Math.abs(R.yaw.x) + Math.abs(R.pitch.x) > 0.01) { rotateWorld(b.Spine, U, R.yaw.x); rotateWorld(b.Spine, P, R.pitch.x * 0.55); }
+  if (b.Spine1) rotateWorld(b.Spine1, P, (run ? 0.35 : 0.22) * live + Math.sin(z.phase * 2) * 0.04 * live + (z.swing > 0 ? 0.2 : 0) + (R ? R.pitch.x * 0.6 : 0) + kn * 0.18 * live);
+  if (b.Neck) rotateWorld(b.Neck, N, (Math.sin(t * 0.7 + seed) * 0.25 + z.lean) * live + (R ? R.turn.x * 0.25 : 0));
+  if (b.Head) { rotateWorld(b.Head, P, (-0.25 + Math.sin(t * 1.3 + seed) * 0.12) * live + (R ? R.nod.x : 0) + limp * 0.15); const turn = (R ? R.turn.x : 0) + limp * Math.sin(seed * 5) * 0.8; if (Math.abs(turn) > 0.01) rotateWorld(b.Head, U, turn); }
+  // legs: one knee on the ground (the leg that was hit); in death both give way
+  if (kn > 0.01) {
+    const s = R ? R.side : 1; for (const side of [-1, 1]) {
+      const up = side > 0 ? b.LeftUpLeg : b.RightUpLeg, leg = side > 0 ? b.LeftLeg : b.RightLeg, foot = side > 0 ? b.LeftFoot : b.RightFoot, knee = side === s || (f && f.knees > 0.3); if (!up || !leg) continue;
+      aimBone(up, knee ? mixDir(0.22, side * 0.12, -1) : mixDir(1, side * 0.28, -0.08), kn); aimBone(leg, knee ? mixDir(-1, side * 0.05, -0.1) : mixDir(-0.12, 0, -1), kn); if (foot) aimBone(foot, knee ? mixDir(-0.5, 0, -1) : mixDir(1, 0, -0.55), kn);
+    }
+  }
+  // arms: reaching out (walkers), flailing (runners), striking; a hit arm hangs, a dead one falls where it likes
   for (const side of [-1, 1]) {
-    const bone = side > 0 ? b.LeftArm : b.RightArm; if (!bone) continue;
-    const reach = run ? 0.35 : 0.85;
-    const d = fwd.clone().multiplyScalar(1).add(new THREE.Vector3(0, -0.25 - sw * 0.9 + Math.sin(z.phase + side) * 0.12, 0)).add(right.clone().multiplyScalar(side * (0.18 + z.armOff)));
-    aimBone(bone, d, reach);
-    const fore = side > 0 ? b.LeftForeArm : b.RightForeArm; if (fore && !run) aimBone(fore, fwd.clone().add(new THREE.Vector3(0, -0.15 - sw * 0.6, 0)), 0.6);
+    const arm = side > 0 ? b.LeftArm : b.RightArm, fore = side > 0 ? b.LeftForeArm : b.RightForeArm; if (!arm) continue; const hurt = R ? R.arm[side > 0 ? 0 : 1] : 0, k = live * (1 - Math.min(1, hurt * 1.4));
+    aimBone(arm, mixDir(1, side * (0.18 + z.armOff), -0.25 - sw * 0.9 + Math.sin(z.phase + side) * 0.12), (run ? 0.35 : 0.85) * k); if (fore && !run) aimBone(fore, mixDir(1, 0, -0.15 - sw * 0.6), 0.6 * k);
+    if (hurt > 0.01 && !f) { aimBone(arm, mixDir(-0.35, side * 0.3, -1), Math.min(1, hurt * 1.4) * 0.8); if (fore) aimBone(fore, mixDir(0.1, side * 0.2, -1), Math.min(1, hurt * 1.4) * 0.6); }
+    if (limp > 0) {
+      const w = f.tilt * f.tilt, r1 = Math.sin(seed * 3 + side * 2), r2 = Math.sin(seed * 7 + side); aimBone(arm, mixDir(0.05 * (1 - w), side * (0.2 + w * 0.75), -1 + w * (1 + r1 * 0.8), w * 0.22), limp); if (fore) aimBone(fore, mixDir(0.25 * (1 - w), side * w * (0.5 + 0.5 * r2), -1 + w * (1.2 + r2 * 0.9), w * 0.12), limp);
+      const up = side > 0 ? b.LeftUpLeg : b.RightUpLeg, leg = side > 0 ? b.LeftLeg : b.RightLeg, bent = Math.sin(seed * 11) * side > 0 ? 0.55 : 0.1, lk = limp * w * (1 - Math.min(1, kn)); if (up && leg && lk > 0.01) { aimBone(up, mixDir(0, side * (0.12 + bent), -1, 0.03), lk); aimBone(leg, mixDir(0, side * (0.1 - bent), -1, 0.05), lk); }
+    }
   }
   if (b.Head) b.Head.getWorldPosition(a.headWorld);
+}
+
+const _qa = new THREE.Quaternion();
+/* stands the body up, or tips it over: x, z feet; gy ground; yaw; F, f: fallOf() and fallAt() of a dying one; kn: kneeling 0..1 */
+export function placeBody(a, x, gy, z, yaw, sc, kn = 0, F = null, f = null) {
+  const r = a.root; r.quaternion.setFromAxisAngle(Y, yaw + (f ? F.twist * f.twist : 0)); let y = gy;
+  if (f) { const s = Math.sin(yaw), c = Math.cos(yaw), L = Math.hypot(F.dir[0], F.dir[1]) || 1, dx = (s * F.dir[0] + c * F.dir[1]) / L, dz = (c * F.dir[0] - s * F.dir[1]) / L; r.quaternion.premultiply(_qa.setFromAxisAngle(_d.set(dz, 0, -dx), f.tilt * Math.PI / 2)); y += f.y + 0.13 * sc * Math.max(0, f.tilt); }
+  r.position.set(x, y, z); if (kn > 0) r.position.addScaledVector(U.set(0, 1, 0).applyQuaternion(r.quaternion), -DROP * sc * kn);
 }

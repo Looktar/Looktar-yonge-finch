@@ -2,6 +2,10 @@
 
 当前里程碑以外的想法先记在这里，按收益大致排序。
 
+- 玩法第二批（要总决策同意再开始）：节奏导演（紧张和喘息交替）、用得分买枪和升级。
+- 玩法第三批（要总决策同意再开始）：新的僵尸种类、结合地点的目标、爆炸物。
+- 每波最后一只僵尸倒下时短暂慢动作。
+- 汽车上的弹痕（要按车身曲面投影）。
 - 逐栋外观核对（Mona Lisa、The Monet、Symphony Square、Dynasty、Skyview、Pemberton 系列、Place Nouveau、Luxe、The Palm、Olive Residences），填进 `LOOKS`。
 - Finch 站绿色拱形入口。
 - 人行道整体抬高（现在只有路缘）。

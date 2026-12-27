@@ -9,6 +9,7 @@ import { kitMaterial } from './surf.js';
 import { ribbonMaterial, plazaMaterial } from './pbr.js';
 import { sweep, outline, lid } from './gas.js';
 import { SANS } from './signkit.js';
+import { MAT } from './combat.js';
 
 const O = [23.7, 134], ANG = 0.1658, C = Math.cos(ANG), S = Math.sin(ANG), UP = [Math.PI / 2, 0, 0];
 export const parkWorld = (e, s) => [O[0] + e * C + s * S, O[1] - e * S + s * C]; // park metres -> world
@@ -138,7 +139,7 @@ export function buildPark(scene, col, small = false) {
 
   // ---- picket fence to the gas station, pergola at the condo garden's gate behind the lane ----
   { const a = parkLocal(...PARK_FENCE[0]), b = parkLocal(...PARK_FENCE[1]), l = Math.hypot(b[0] - a[0], b[1] - a[1]), ry = -Math.atan2(b[1] - a[1], b[0] - a[0]), P = t => [a[0] + (b[0] - a[0]) * t / l, a[1] + (b[1] - a[1]) * t / l]; for (const y of [0.35, 1.45]) { const m = P(l / 2); k.add(new THREE.BoxGeometry(l, 0.09, 0.05), paint, { at: [m[0], y, m[1]], rot: [0, ry, 0], tint: T.picket, edge: 0 }); }
-    for (let t = 0, i = 0; t < l; t += small ? 0.2 : 0.155, i++) { const p = P(t); k.add(new THREE.BoxGeometry(i % 16 ? 0.095 : 0.12, 1.72 + (i * 7 % 5) * 0.012, i % 16 ? 0.02 : 0.12), paint, { at: [p[0], 0.87, p[1] - (i % 16 ? 0.035 : 0)], rot: [0, ry, 0], tint: i % 3 ? T.picket : 0x443428, edge: 0 }); } col.addLine(PARK_FENCE[0], PARK_FENCE[1], 1.75); }
+    for (let t = 0, i = 0; t < l; t += small ? 0.2 : 0.155, i++) { const p = P(t); k.add(new THREE.BoxGeometry(i % 16 ? 0.095 : 0.12, 1.72 + (i * 7 % 5) * 0.012, i % 16 ? 0.02 : 0.12), paint, { at: [p[0], 0.87, p[1] - (i % 16 ? 0.035 : 0)], rot: [0, ry, 0], tint: i % 3 ? T.picket : 0x443428, edge: 0 }); } col.addLine(PARK_FENCE[0], PARK_FENCE[1], 1.75, MAT.METAL); }
   for (const e of [37.6, 40.4]) for (const s of [5.6, 11.6]) { box(0.5, 0.9, 0.5, e, 0.45, s, T.cream, { c: 0.03 }); box(0.32, 1.9, 0.32, e, 1.85, s, T.cream, { c: 0.02 }); solid(e, s, 0.26, 0.26, 2.8); }
   for (const e of [37.6, 40.4]) box(0.16, 0.26, 7.4, e, 2.93, 8.6, T.cream, { c: 0.02 }); for (let s = 5.3; s <= 11.95; s += 0.82) box(4.1, 0.18, 0.1, 39, 3.14, s, T.cream, { c: 0.01 });
 

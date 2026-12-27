@@ -16,6 +16,7 @@ describe.each(Object.keys(CARS))('%s', k => {
     const [z0, z1] = span(m, 2), [, y1] = span(m, 1), [x0, x1] = span(m, 0);
     expect(z1 - z0).toBeGreaterThan(3.9); expect(z1 - z0).toBeLessThan(5.6); expect(Math.abs(z1 - z0 - CARS[k].len)).toBeLessThan(0.06);
     expect(y1).toBeGreaterThan(1.35); expect(y1).toBeLessThan(2); expect(x1 - x0).toBeGreaterThan(CARS[k].wid - 0.02); /* mirrors stick out */ expect(x1 - x0).toBeLessThan(CARS[k].wid + 0.36);
+    expect(Math.abs(y1 - CARS[k].ht), 'height ' + y1.toFixed(2)).toBeLessThan(0.06); // bullets pass over the roof, not through it
   });
   it('stands on its tyres: they touch the road, the body does not', () => { const w = span(m, 1, 4); expect(Math.abs(w[0])).toBeLessThan(0.012); expect(w[1]).toBeGreaterThan(0.55); expect(span(m, 1, 0)[0]).toBeGreaterThan(0.08); });
   it('drives forwards: head lamps at the front, tail lamps at the back', () => { expect(span(m, 2, 1)[0]).toBeGreaterThan(CARS[k].len * 0.25); expect(span(m, 2, 2)[1]).toBeLessThan(-CARS[k].len * 0.2); });

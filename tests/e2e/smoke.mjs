@@ -49,11 +49,21 @@ await Promise.all(CASES.map(async c => {
       Y.composer.render(); const a = px(); Y.vmRoot.visible = false; Y.composer.render(); const b = px(); Y.vmRoot.visible = true; let gun = 0; for (let i = 0; i < a.length; i += 4) if (Math.abs(a[i] - b[i]) + Math.abs(a[i + 1] - b[i + 1]) + Math.abs(a[i + 2] - b[i + 2]) > 24) gun++;
       return { gun: gun / (a.length / 4), url, mean, sd: Math.sqrt(sq / n - mean * mean), calls };
     });
+    // one fight: a head shot kills, the body falls and comes to rest, a shove moves the next one, bullets mark the wall
+    const fight = await p.evaluate(() => {
+      const Y = window.__yf, S = Y.S, P = Y.player, bad = [], step = (t, n) => { for (let i = 0; i < n; i++) { S.hitStop = 0; S.hp = 100; Y.update(t / n); } }, was = S.kills; S.intermission = 999;
+      const put = (x, z) => { Object.assign(P, { x: -6, z: 128, yaw: 0, pitch: 0, vx: 0, vz: 0 }); Y.spawnZombie('walk'); const q = Y.zombies[Y.zombies.length - 1]; step(0.3, 9); q.x = x; q.z = z; q.atkT = 9; Y.update(0.001); return q; };
+      Y.setWeapon(0); step(0.6, 20); const a = put(-6, 122.5), b = a.actor.at('Head'), e = Y.camera.position; P.yaw = Math.atan2(e.x - b[0], e.z - b[2]); P.pitch = Math.atan2(b[1] + 0.09 * a.sc - e.y, Math.hypot(b[0] - e.x, b[2] - e.z)); S.adsHeld = true; step(0.4, 8); a.x = -6; a.z = 122.5; Y.update(0.001);
+      const h = a.actor.at('Head'), d = [h[0] - e.x, h[1] + 0.09 * a.sc - e.y, h[2] - e.z]; P.yaw = Math.atan2(-d[0], -d[2]); P.pitch = Math.atan2(d[1], Math.hypot(d[0], d[2])); Y.camera.rotation.set(P.pitch, P.yaw, 0, 'YXZ'); Y.camera.updateMatrixWorld(); S.fireT = 0; Y.fire(); S.adsHeld = false;
+      if (S.kills !== was + 1) bad.push('a head shot did not kill'); step(1.6, 40); if (!(a.dead > 1.2) || !a.landed) bad.push('the body did not come to rest');
+      const c = put(-6, 126.4); step(0.02, 1); c.x = -6; c.z = 126.4; const hp = c.hp; Y.bash(); step(0.3, 15); if (!(c.hp < hp) || c.z > 126.2) bad.push('the shove did nothing: ' + c.hp + ' ' + c.z.toFixed(2)); if (!Y.impacts.marks.i) bad.push('no marks'); if (!Y.sfx.bank || !Y.sfx.bank.buf) bad.push('recorded sounds not loaded'); return bad;
+    });
+    errors.push(...fight.map(b => 'fight: ' + b));
     if (c.inset) { // what is on the screen, controls included; nothing may cover anything else or leave the page
       const bad = await p.evaluate(async url => {
         document.getElementById('banner').style.display = 'none'; const im = Object.assign(document.createElement('img'), { style: 'position:fixed;inset:0;width:100vw;height:100vh' }); document.body.insertBefore(im, document.getElementById('hud')); im.src = url; await im.decode();
-        document.getElementById('loc').textContent = '央街 Yonge St × Olive Avenue'; document.getElementById('wv').textContent = '第 12 波'; document.getElementById('zl').textContent = '24 只丧尸'; document.getElementById('sc').textContent = '12450'; document.getElementById('fps').textContent = '60 FPS · 1.60x';
-        const ids = ['mmw', 'loc', 'stats', 'cmpw', 'wave', 'fps', 'hpw', 'ammo', 'joyBase', 'tFire', 'tAds', 'tReload', 'tJump', 'tSwap', 'tLight', 'tPause'], R = ids.map(i => { const r = document.getElementById(i).getBoundingClientRect(); return { i, l: r.left, r: r.right, t: r.top, b: r.bottom, o: /^(t[A-Z]|joy|mm)/.test(i) }; }), out = [];
+        document.getElementById('loc').textContent = '央街 Yonge St × Olive Avenue'; document.getElementById('wv').textContent = '第 12 波'; document.getElementById('zl').textContent = '24 只丧尸'; document.getElementById('sc').textContent = '12450'; document.getElementById('fps').textContent = '60 FPS · 1.60x'; document.getElementById('tBash').style.display = 'flex'; /* only shown when one is close */
+        const ids = ['mmw', 'loc', 'stats', 'cmpw', 'wave', 'fps', 'hpw', 'ammo', 'joyBase', 'tFire', 'tAds', 'tReload', 'tJump', 'tSwap', 'tLight', 'tPause', 'tBash'], R = ids.map(i => { const r = document.getElementById(i).getBoundingClientRect(); return { i, l: r.left, r: r.right, t: r.top, b: r.bottom, o: /^(t[A-Z]|joy|mm)/.test(i) }; }), out = [];
         for (const a of R) { if (a.r - a.l < 4) out.push(a.i + ' is not shown'); if (a.l < 0 || a.t < 0 || a.r > innerWidth || a.b > innerHeight - 21) out.push(a.i + ' leaves the page'); }
         for (const [k, a] of R.entries()) for (const b of R.slice(k + 1)) { const w = Math.min(a.r, b.r) - Math.max(a.l, b.l), h = Math.min(a.b, b.b) - Math.max(a.t, b.t); if (w <= 1 || h <= 1) continue; if (a.o && b.o && Math.hypot((a.l + a.r - b.l - b.r) / 2, (a.t + a.b - b.t - b.b) / 2) >= (a.r - a.l + b.r - b.l) / 2 - 1) continue; /* round ones */ out.push(a.i + ' covers ' + b.i); }
         return out;
