@@ -5,6 +5,7 @@ import { masonryMaterial, wornMaterial } from './pbr.js';
 import { jerseyKit, coneKit, drumKit, hydrantKit, binKit, benchKit, newsboxKit, utilityPoleKit, shelterKit } from './props.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { X } from './data_x.js';
+import { MAT } from './combat.js';
 import { T as CITY_TREES } from './data_t.js';
 
 const decAbs = s => { const v = s.split(',').map(Number); return [v[0] / 2, v[1] / 2]; };
@@ -83,7 +84,7 @@ export function addStreetscape(scene, ctx) {
     const fp = [], po = [], wa = [];
     for (const s of D.F) { const p = s.p; if (!p.some(q2 => inPlay(q2[0], q2[1], 30))) continue; for (let i = 0; i < p.length - 1; i++) { const a = p[i], b = p[i + 1]; const dx = b[0] - a[0], dz = b[1] - a[1]; const L = Math.hypot(dx, dz); if (L < 0.2 || isParkFence(a, b)) continue; const g = new THREE.PlaneGeometry(L, 1.6); const uv = g.attributes.uv; for (let k = 0; k < uv.count; k++) uv.setXY(k, uv.getX(k) * L / 0.9, uv.getY(k) * 1.6 / 0.9); g.rotateY(-Math.atan2(dz, dx)); g.translate((a[0] + b[0]) / 2, 0.8, (a[1] + b[1]) / 2); fp.push(g);
       for (let t = 0; t <= L; t += 3) { po.push(new THREE.CylinderGeometry(0.03, 0.03, 1.7, 5).translate(a[0] + dx / L * t, 0.85, a[1] + dz / L * t)); }
-      col.addLine(a, b, 1.65); } }
+      col.addLine(a, b, 1.65, MAT.METAL); } }
     for (const s of D.W) { const p = s.p; if (p.every(q2 => onPark(q2[0], q2[1]))) continue; /* Olive Square builds its own (park.js) */ for (let i = 0; i < p.length - 1; i++) { const a = p[i], b = p[i + 1]; const dx = b[0] - a[0], dz = b[1] - a[1]; const L = Math.hypot(dx, dz); if (L < 0.2) continue; wa.push(new THREE.BoxGeometry(L, 1.2, 0.25).rotateY(-Math.atan2(dz, dx)).translate((a[0] + b[0]) / 2, 0.6, (a[1] + b[1]) / 2)); col.addLine(a, b, 1.25); } }
     if (fp.length) scene.add(new THREE.Mesh(mergeGeometries(fp), fenceMat));
     if (po.length) scene.add(new THREE.Mesh(mergeGeometries(po), postMat));
@@ -97,14 +98,14 @@ export function addStreetscape(scene, ctx) {
       const sh = new THREE.Shape(p.map(q2 => new THREE.Vector2(q2[0], q2[1])));
       const g = new THREE.ExtrudeGeometry(sh, { depth: 0.32, bevelEnabled: true, bevelThickness: 0.02, bevelSize: 0.02, bevelSegments: 1 });
       g.rotateX(Math.PI / 2); g.translate(0, h + 0.32, 0); parts.push(g.toNonIndexed());
-      for (let i = 0; i < p.length; i += Math.max(1, Math.floor(p.length / 6))) { pil.push(new THREE.BoxGeometry(0.22, h, 0.22).translate(p[i][0], h / 2, p[i][1])); col.addPoly([[p[i][0] - 0.12, p[i][1] - 0.12], [p[i][0] + 0.12, p[i][1] - 0.12], [p[i][0] + 0.12, p[i][1] + 0.12], [p[i][0] - 0.12, p[i][1] + 0.12]], false); } }
+      for (let i = 0; i < p.length; i += Math.max(1, Math.floor(p.length / 6))) { pil.push(new THREE.BoxGeometry(0.22, h, 0.22).translate(p[i][0], h / 2, p[i][1])); col.addPoly([[p[i][0] - 0.12, p[i][1] - 0.12], [p[i][0] + 0.12, p[i][1] - 0.12], [p[i][0] + 0.12, p[i][1] + 0.12], [p[i][0] - 0.12, p[i][1] + 0.12]], false, 99, MAT.METAL); } }
     if (parts.length) { const m = new THREE.Mesh(mergeGeometries(parts.map(g => { g.deleteAttribute('uv'); return g; })), mat); m.castShadow = m.receiveShadow = true; scene.add(m); scene.add(new THREE.Mesh(mergeGeometries(pil.map(g => g.toNonIndexed())), mat)); }
   }
   // ---- utility poles (wood) + local power lines ----
   const wireMat = new THREE.LineBasicMaterial({ color: 0x0b0c0d, transparent: true, opacity: 0.85 });
   const poles = D.p.filter(([x, z]) => inPlay(x, z, 40));
   {
-    const pl = poles.map(([x, z]) => { const nr = nearestRoad(roads, x, z); const ang = nr.dir ? Math.atan2(nr.dir[0], nr.dir[1]) + Math.PI / 2 : r() * 6; col.addPoly([[x - 0.18, z - 0.18], [x + 0.18, z - 0.18], [x + 0.18, z + 0.18], [x - 0.18, z + 0.18]], false); return [x, z, ang]; });
+    const pl = poles.map(([x, z]) => { const nr = nearestRoad(roads, x, z); const ang = nr.dir ? Math.atan2(nr.dir[0], nr.dir[1]) + Math.PI / 2 : r() * 6; col.addPoly([[x - 0.18, z - 0.18], [x + 0.18, z - 0.18], [x + 0.18, z + 0.18], [x - 0.18, z + 0.18]], false, 99, MAT.WOOD); return [x, z, ang]; });
     scene.add(utilityPoleKit().instanced(pl, 'utilityPoles'));
     const w = [];
     for (const s of D.l) { const p = s.p; if (!p.some(q2 => inPlay(q2[0], q2[1], 60))) continue; for (let i = 0; i < p.length - 1; i++) { const a = p[i], b = p[i + 1]; const L = Math.hypot(b[0] - a[0], b[1] - a[1]); if (L < 2 || L > 90) continue; const nx = -(b[1] - a[1]) / L, nz = (b[0] - a[0]) / L;
@@ -127,7 +128,7 @@ export function addStreetscape(scene, ctx) {
     // orient each tower across the corridor: find nearest line direction
     const lines = D.L.map(s => s.p);
     const lineDir = (x, z) => { let best = 1e9, d = [1, 0]; for (const p of lines) for (let i = 0; i < p.length - 1; i++) { const a = p[i], b = p[i + 1]; const dx = b[0] - a[0], dz = b[1] - a[1]; const L2 = dx * dx + dz * dz || 1; let t = ((x - a[0]) * dx + (z - a[1]) * dz) / L2; t = Math.max(0, Math.min(1, t)); const dd = Math.hypot(x - a[0] - dx * t, z - a[1] - dz * t); if (dd < best) { best = dd; const L = Math.sqrt(L2); d = [dx / L, dz / L]; } } return d; };
-    towers.forEach(([x, z], i) => { const d = lineDir(x, z); e.set(0, Math.atan2(d[0], d[1]) + Math.PI / 2, 0); q.setFromEuler(e); m4.compose(v.set(x, 0, z), q, one); im.setMatrixAt(i, m4); const s = 3.8; col.addPoly([[x - s, z - s], [x + s, z - s], [x + s, z + s], [x - s, z + s]], false); });
+    towers.forEach(([x, z], i) => { const d = lineDir(x, z); e.set(0, Math.atan2(d[0], d[1]) + Math.PI / 2, 0); q.setFromEuler(e); m4.compose(v.set(x, 0, z), q, one); im.setMatrixAt(i, m4); const s = 3.8; col.addPoly([[x - s, z - s], [x + s, z - s], [x + s, z + s], [x - s, z + s]], false, 99, MAT.METAL); });
     im.instanceMatrix.needsUpdate = true; scene.add(im);
     // conductors: connect consecutive vertices of each line that are near a tower
     const w = [];
@@ -138,7 +139,7 @@ export function addStreetscape(scene, ctx) {
   // ---- hydrants, stop signs, bus stop poles ----
   {
     const hyd = D.H.filter(([x, z]) => inPlay(x, z, 30));
-    const hl = hyd.map(([x, z]) => { const nr = nearestRoad(roads, x, z); const a = nr.foot ? Math.atan2(nr.foot[0] - x, nr.foot[1] - z) + Math.PI : r() * 6; col.addPoly([[x - 0.15, z - 0.15], [x + 0.15, z - 0.15], [x + 0.15, z + 0.15], [x - 0.15, z + 0.15]], false); return [x, z, a]; });
+    const hl = hyd.map(([x, z]) => { const nr = nearestRoad(roads, x, z); const a = nr.foot ? Math.atan2(nr.foot[0] - x, nr.foot[1] - z) + Math.PI : r() * 6; col.addPoly([[x - 0.15, z - 0.15], [x + 0.15, z - 0.15], [x + 0.15, z + 0.15], [x - 0.15, z + 0.15]], false, 0.9, MAT.METAL); return [x, z, a]; });
     scene.add(hydrantKit().instanced(hl, 'hydrants')); // pumper outlet faces the street
     // sidewalk furniture on Yonge / Finch: grey-and-green City of Toronto bins, benches, newspaper boxes
     {
@@ -160,7 +161,7 @@ export function addStreetscape(scene, ctx) {
       let lo = 0;
       for (const [kit, hi] of kinds) {
         const sel = spots.filter(sp => sp[3] >= lo && sp[3] < hi); lo = hi; if (!sel.length) continue;
-        sel.forEach(([x, z]) => col.addPoly([[x - 0.35, z - 0.35], [x + 0.35, z - 0.35], [x + 0.35, z + 0.35], [x - 0.35, z + 0.35]], false));
+        sel.forEach(([x, z]) => col.addPoly([[x - 0.35, z - 0.35], [x + 0.35, z - 0.35], [x + 0.35, z + 0.35], [x - 0.35, z + 0.35]], false, 1.3, MAT.METAL));
         scene.add(kit().instanced(sel.map(([x, z, a]) => [x, z, a + Math.PI]), 'furniture')); // fronts face the road
       }
     }
@@ -170,7 +171,7 @@ export function addStreetscape(scene, ctx) {
     const octG = new THREE.CircleGeometry(0.38, 8).rotateZ(Math.PI / 8); octG.translate(0, 2.3, 0.04);
     const so = new THREE.InstancedMesh(octG, new THREE.MeshStandardMaterial({ map: stopTexture(), roughness: 0.4, emissive: 0x220000, side: THREE.DoubleSide }), Math.max(1, stops.length));
     let k = 0;
-    stops.forEach(([x, z], i) => { const nr = nearestRoad(roads, x, z, ['res', 'ter', 'sec', 'pri', 'unc', 'ser']); const ang = nr.dir ? Math.atan2(nr.dir[0], nr.dir[1]) + (r() < 0.5 ? 0 : Math.PI) : 0; m4.compose(v.set(x, 0, z), q.setFromEuler(e.set(0, ang, 0)), one); sp.setMatrixAt(k++, m4); so.setMatrixAt(i, m4); col.addPoly([[x - 0.06, z - 0.06], [x + 0.06, z - 0.06], [x + 0.06, z + 0.06], [x - 0.06, z + 0.06]], false); });
+    stops.forEach(([x, z], i) => { const nr = nearestRoad(roads, x, z, ['res', 'ter', 'sec', 'pri', 'unc', 'ser']); const ang = nr.dir ? Math.atan2(nr.dir[0], nr.dir[1]) + (r() < 0.5 ? 0 : Math.PI) : 0; m4.compose(v.set(x, 0, z), q.setFromEuler(e.set(0, ang, 0)), one); sp.setMatrixAt(k++, m4); so.setMatrixAt(i, m4); col.addPoly([[x - 0.06, z - 0.06], [x + 0.06, z - 0.06], [x + 0.06, z + 0.06], [x - 0.06, z + 0.06]], false, 99, MAT.METAL); });
     const busG = new THREE.PlaneGeometry(0.45, 0.6).translate(0, 2.25, 0.04);
     const busSign = (() => { const c = document.createElement('canvas'); c.width = 64; c.height = 86; const g = c.getContext('2d'); g.fillStyle = '#f2f2f0'; g.fillRect(0, 0, 64, 86); g.fillStyle = '#da251d'; g.fillRect(0, 0, 64, 34); g.fillStyle = '#fff'; g.font = 'bold 24px Arial'; g.textAlign = 'center'; g.fillText('TTC', 32, 26); g.fillStyle = '#da251d'; g.font = 'bold 12px Arial'; g.fillText('STOP', 32, 54); g.fillStyle = '#222'; g.font = '10px Arial'; g.fillText('36 FINCH W', 32, 74); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t; })();
     const bs = new THREE.InstancedMesh(busG, new THREE.MeshStandardMaterial({ map: busSign, roughness: 0.5, side: THREE.DoubleSide }), Math.max(1, D.Q.length));
@@ -184,7 +185,7 @@ export function addStreetscape(scene, ctx) {
       const ang = Math.atan2(nr.dir[0], nr.dir[1]); const cx = x + ax * 1.6, cz = z + az * 1.6;
       const bx = Math.sign(Math.cos(ang) * ax - Math.sin(ang) * az) || 1; // which local x side faces away from the road
       shelters.push([cx, cz, ang + (bx < 0 ? Math.PI : 0)]);
-      col.addPoly([[cx - 0.3, cz - 0.3], [cx + 0.3, cz - 0.3], [cx + 0.3, cz + 0.3], [cx - 0.3, cz + 0.3]], false);
+      col.addPoly([[cx - 0.3, cz - 0.3], [cx + 0.3, cz - 0.3], [cx + 0.3, cz + 0.3], [cx - 0.3, cz + 0.3]], false, 2.6, MAT.GLASS);
     }
     if (shelters.length) {
       const ac = document.createElement('canvas'); ac.width = 256; ac.height = 320; const ag = ac.getContext('2d');
@@ -207,7 +208,7 @@ export function addStreetscape(scene, ctx) {
           if (r() < 0.55) continue; const side = r() < 0.5 ? -1 : 1, off = (rd.w || 12) / 2 - 0.5, n = 2 + Math.floor(r() * 4);
           const x0 = a[0] + tx * s0 - tz * off * side, z0 = a[1] + tz * s0 + tx * off * side; if (!inPlay(x0, z0, 0) || Math.hypot(x0 - 0, z0 - 92) > 260) continue;
           const ang = Math.atan2(tx, tz);
-          for (let k = 0; k < n; k++) { const x = x0 + tx * k * 3.05, z = z0 + tz * k * 3.05; if (col.isBlocked(x, z)) break; B.push([x, z, ang + (r() - 0.5) * 0.04]); col.addPoly([[x - 0.35, z - 0.35], [x + 0.35, z - 0.35], [x + 0.35, z + 0.35], [x - 0.35, z + 0.35]], false); }
+          for (let k = 0; k < n; k++) { const x = x0 + tx * k * 3.05, z = z0 + tz * k * 3.05; if (col.isBlocked(x, z)) break; B.push([x, z, ang + (r() - 0.5) * 0.04]); col.addPoly([[x - 0.35, z - 0.35], [x + 0.35, z - 0.35], [x + 0.35, z + 0.35], [x - 0.35, z + 0.35]], false, 0.85); }
           for (let k = 0; k < 2 + Math.floor(r() * 3); k++) { const t = -2 - k * 2.2, x = x0 + tx * t - tz * 0.4 * side, z = z0 + tz * t + tx * 0.4 * side; (r() < 0.7 ? Cn : Dr).push([x, z, r() * 6]); }
         }
       }

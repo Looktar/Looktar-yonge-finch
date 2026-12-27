@@ -4,6 +4,7 @@
 // the models stream in afterwards and are drawn as one InstancedMesh per glTF primitive.
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { MAT } from './combat.js';
 
 // name, footprint radius for the collider (0 = walk-through), how they sit (wall = back against a wall)
 const KINDS = {
@@ -38,7 +39,7 @@ export function placeClutter(scene, ctx, base = '') {
       const px = x + ox + (wall ? wall[0] * (wall[2] - 0.45) : 0), pz = z + oz + (wall ? wall[1] * (wall[2] - 0.45) : 0);
       if (col.isBlocked(px, pz)) continue;
       spots[kind].push([px, pz, face + (r() - 0.5) * 0.6, K.lean && j === g - 1 ? 1 : 0]);
-      if (K.r) col.addPoly([[px - K.r, pz - K.r], [px + K.r, pz - K.r], [px + K.r, pz + K.r], [px - K.r, pz + K.r]], false);
+      if (K.r) col.addPoly([[px - K.r, pz - K.r], [px + K.r, pz - K.r], [px + K.r, pz + K.r], [px - K.r, pz + K.r]], false, 1.4, MAT.METAL);
     }
     taken.push([x, z]); n++;
   }

@@ -16,7 +16,7 @@ npm ci            # 只第一次
 npm run build     # = python3 build.py：src/main.js → dist/game.js → 内联进 src/index.html 的 /*GAME*/ → dist/index.html（版本号取 package.json）
 npm run check     # 确认提交的 dist/index.html 和 src/ 一致（CI 会查）
 npm run lint && npm test   # ESLint + Vitest 单元测试（tests/unit/，约 1 秒）
-npm run smoke     # Playwright 冒烟：桌面 + iPhone 横屏，出画面、无报错、非全黑全白，截图到 test-results/smoke/（约 2 分钟）
+npm run smoke     # Playwright 冒烟：桌面 + iPhone 横屏，出画面、无报错、非全黑全白、打一场小战斗，截图到 test-results/smoke/；再让机器人打 12 个点位的整波（共约 2 分钟）
 npm run serve     # http://localhost:8765/ （必须走 http，file:// 下角色 json 被 CORS 拦）
 ```
 - 无头截图：Playwright 预装的 Chromium，`--use-angle=swiftshader`，软件渲染约 2 FPS 属正常。云端环境里**不要**运行 `playwright install`（CI 里要）。
@@ -39,6 +39,10 @@ src/trees.js       有叶的树和绿篱（叶片卡片、风、远近两级）�
 src/world.js       碰撞网格、道路、地面、路灯、信号灯、车、树、边界、小地图；调用 buildCity()
 src/cull.js        手机用的实例剔除 InstanceCuller：视锥、距离、背面模块；阴影重画那一帧保留四周一圈
 src/slim.js        手机用：共用顶点 weld()、大网格分块 slim()、远处粗模 cluster()；mesh.userData.far 是距离上限（米）
+src/nav.js         僵尸寻路：Nav 流场（格子间能否走过，含灯杆和树）、Walker（侧移、卡死判断）
+src/combat.js      命中和受击的纯逻辑：PART 部位和倍率、hitPart()、Body（弹簧受击、跪下）、fallOf()/fallAt() 倒地、Trigger 按键缓冲、aimSlow()；材质编号 MAT
+src/impact.js      弹着点：surfaceAt() 判断材质、火花碎屑、弹痕和血迹（一个实例网格）
+src/sound.js       录音库 Bank（dist/snd/fx.mp3，位置表 data_snd.js 由 tools/build_sounds.py 生成）、左右方位；fx.js 的 Sfx 先用录音，没有就用合成
 src/dynres.js      自动分辨率的策略（纯逻辑，有单元测试）
 src/gas.js         加油站 5571 Yonge（虚构品牌 FINCH FUEL）：GAS.site 地块、雨棚、加油机、价格立柱、GAS_CARS；便利店门面在 shops.js 的 FRONTS（b: 60）
 src/park.js        Olive Square 公园（5575 Yonge）：自己的坐标系（e 离街、s 沿街）、铺装、石墙、草坡、花池；parkHeight() 地面高度、parkShrubs() 灌木
@@ -54,7 +58,7 @@ src/shops_yonge.js Yonge 街南北两段的商铺：YONGE_FRONTS（at: [x0, x1] 
 src/touch.js       手机触控
 src/index.html     菜单/HUD/触控层/CSS
 src/pbr.js         Poly Haven CC0 实景扫描贴图：地面（草/混凝土按铺装遮罩混合）、路面材质、墙面贴图数组
-tools/             pack_weapons.py（枪模打包）、blender_cars.py（车模打包）、build_wear.py（磨损遮罩 dist/tex/wear.webp）、build_sky.py（天空 dist/tex/sky.webp）、build_walls.py（墙面贴图 brick / stucco / precast / granite，512 和 1k）、build_lidar.py（激光雷达 → data_h.js 楼高 / data_tl.js 树）、blender_facade.py（需 pip install bpy → data_kit.js）；结果已提交，平时不用跑
+tools/             pack_weapons.py（枪模打包）、build_sounds.py（录音 → dist/snd/fx.mp3 和 data_snd.js）、blender_cars.py（车模打包）、build_wear.py（磨损遮罩 dist/tex/wear.webp）、build_sky.py（天空 dist/tex/sky.webp）、build_walls.py（墙面贴图 brick / stucco / precast / granite，512 和 1k）、build_lidar.py（激光雷达 → data_h.js 楼高 / data_tl.js 树）、blender_facade.py（需 pip install bpy → data_kit.js）；结果已提交，平时不用跑
 src/data_*.js      OSM 建筑(b)、道路(r)、区域+节点(a)、街景线/massing/缺失建筑(x)、行道树(t)
 dist/              构建产物 + 角色 json（.glb 转内嵌 glTF，artifact 服务器不收 .glb）；game.js 不提交
 dist/tex/          PBR 贴图（1k 地面、512 墙面，约 3 MB）
@@ -63,6 +67,8 @@ assets/            原始 Soldier.glb / Michelle.glb
 test/              模型测试页
 tests/unit/        Vitest：车模（尺寸、轮胎贴地、朝向）、商铺（开洞不重叠、招牌齐全）、武器换弹、手感（后坐力回正、低帧率稳定）
 tests/e2e/smoke.mjs  Playwright 冒烟测试
+tests/e2e/waves.mjs  机器人打完整波，查卡死和重开（不渲染）
+tests/e2e/hits.mjs   僵尸受击、跪下、推开、倒地的分步对照图（可以只选几种，--phone）
 tests/e2e/guns.mjs   武器动作对照图（握持、开火、换弹各阶段）
 tests/e2e/shots.mjs  固定机位截图（shops* 是商铺，car-<车型>-front|rear 是车的近景）（--stats 只统计三角形；最多同时跑两个）
 .github/           CI、Pages 发布、Issue / PR 模板
@@ -87,6 +93,12 @@ tests/e2e/shots.mjs  固定机位截图（shops* 是商铺，car-<车型>-front|
 - 手机的场景和枪由 `PhoneScenePass`（post.js）画进一张 4 倍多重采样的图，画布固定 2 倍，`makeFinalPass(true)` 负责放大；受伤红屏也在这里。`#nomsaa` 可以关掉多重采样。
 - 自动分辨率和开局预热在自动化环境里会跳过；改了它们要把 `navigator.webdriver` 改成 false 实际跑一遍。
 - 手机截图用真实页面大小 744×340、DPR 3，并带上 HUD（冒烟测试的 `iphone-hud.png`）。
+
+## 打击感（D-50 到 D-57）
+- 新的障碍物用 `col.addPoly/addLine` 时传第四个参数材质 `MAT.*`，弹着的火花、弹痕和声音靠它；`top` 仍是高度。
+- 会动的僵尸位置只能小步移动后 `col.resolve(z, BODY)`，不要直接改到墙另一侧。
+- 改了寻路、障碍物或波次，跑 `node tests/e2e/waves.mjs`（可加种子和 `--phone`，约 10 秒）：机器人在 12 个随机点位各打完一波，不能有卡死的。
+- 新声音加进 `tools/build_sounds.py` 重新生成，不要另放散文件。
 
 ## 关键约定
 - 地面高度用 `W.height(x, z)`（公园草坡、花池，其他地方是 0）；矮的障碍物给 `col.addLine/addPoly` 传高度 `top`，子弹才能从上面飞过（D-44）。

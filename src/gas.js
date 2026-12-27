@@ -8,6 +8,7 @@ import { Kit, chamferBox, lathe, tube } from './kit.js';
 import { kitMaterial } from './surf.js';
 import { tex, wetPatch, wornMaterial } from './pbr.js';
 import { SANS, disc } from './signkit.js';
+import { MAT } from './combat.js';
 
 export const GAS = {
   c: [42.6, 176.2], dir: [16.0, -3.0], lot: [24, 155, 63, 197],
@@ -189,7 +190,7 @@ export function buildGasStation(col, small = false) {
   g.position.set(GAS.c[0], 0, GAS.c[1]); g.rotation.y = -ang; g.traverse(o => { if (o.isMesh) { o.castShadow = o.receiveShadow = true; o.frustumCulled = true; } }); slab.castShadow = false;
   // the canopy lights the forecourt, the cars and whoever walks under it
   for (const x of small ? [0] : [-4.4, 4.4]) { const l = new THREE.PointLight(0xfff1e0, small ? 26 : 17, small ? 19 : 15, 1.7); l.position.set(x, Y - 1.0, 0); /* lower than the lamps, or the ceiling right above it burns out */ g.add(l); }
-  for (const [x, z, hx, hz, top] of blocks) col.addPoly([[-hx, -hz], [hx, -hz], [hx, hz], [-hx, hz]].map(([a, b]) => gasWorld(x + a, z + b)), false, top); // shots clear what is low
+  for (const [x, z, hx, hz, top] of blocks) col.addPoly([[-hx, -hz], [hx, -hz], [hx, hz], [-hx, hz]].map(([a, b]) => gasWorld(x + a, z + b)), false, top, MAT.METAL); // shots clear what is low
   g.userData = { tris: g.children.reduce((s, m) => s + (m.isMesh ? (m.geometry.index ? m.geometry.index.count : m.geometry.attributes.position.count) / 3 : 0), 0) };
   return g;
 }
